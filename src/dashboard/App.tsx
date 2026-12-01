@@ -127,9 +127,10 @@ function Ground() {
  * view, because the time the log was last on screen has to outlast the
  * Overview while another view shows.
  *
- * The version of Agent Lookout running is read here, when the page loads and
- * whenever the history says it has been started again. While the page is of
- * another version, a note under the header says, on every view, to reload it.
+ * The version of Agent Lookout running is read here, when the page loads,
+ * again 5 seconds after each read that gets no answer, and whenever the
+ * history says it has been started again. While the page is of another
+ * version, a note under the header says, on every view, to reload it.
  *
  * On every view, "/", Cmd+K or Ctrl+K, and the header's button open the search,
  * and "?" the sheet of shortcuts. While another dialog is open those keys are
