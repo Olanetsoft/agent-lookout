@@ -1314,10 +1314,8 @@ function zshPastPart(
     } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
       at = pastSingleQuote(command, at, char === "$", limit);
     } else if (part.end === ")" && !part.math && char === "(" && next === "(") {
-      // `((` is arithmetic where `))` ends it, and two subshells where none does.
-      const end = zshPastPart(command, at + 1, zshPart(")", true, true), limit, ends);
-      if (end !== -1 && end < limit && command[end] === ")") at = end + 1;
-      else going = enter(part);
+      // `((` as arithmetic, as `$((` is, whose second `(` then opens a pair of its own.
+      going = enter(zshPart(")", true, true));
     } else if (
       char === opening(part.end) ||
       (char === "{" && part.end === "}" && !part.plainQuotes)

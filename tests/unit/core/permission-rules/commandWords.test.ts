@@ -512,6 +512,8 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
+    // A line of them many times over is read without running out of stack.
+    expect(() => shellCommandWords("${B:-$( ((".repeat(3000))).not.toThrow();
   });
 
   test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
