@@ -942,13 +942,13 @@ function frameAt(end: string, from: number, closeAt: number, limit: number): Fra
 }
 
 /**
- * A part of a line that `pastPart` is inside: what ends it, for `)` or `]`
- * the `(` or `[` open in it, and in a `$( )` or `<( )` outside double quotes
- * where its text begins, for its comments, or -1.
+ * A part of a line that `pastPart` is inside: what ends it, where its text
+ * begins, and in a `$( )` or `<( )` outside double quotes, and a `( )`
+ * inside one, where that `$( )` text begins, for its comments, or -1.
  */
 interface Part {
   end: string;
-  open: number;
+  from: number;
   comments: number;
 }
 
@@ -958,6 +958,22 @@ const BEFORE_A_COMMENT = /[ \t\n]/;
 /** What opens a pair inside a part that `)` or `]` ends, and for any other part nothing. */
 function opening(end: string): string {
   return end === ")" ? "(" : end === "]" ? "[" : "";
+}
+
+/**
+ * Where one reading of a line found that parts of it end, by the kind of
+ * part and where its text begins: just past the end, or -1 when it does not
+ * end before `limit`. Each part is read once, so a line of `((`, `$[` or
+ * `$(` many times over is read in a time that grows with its length alone.
+ */
+type PartEnds = Map<string, { to: number; limit: number }>;
+
+/** What `ends` says of where the part `key` names ends before `limit`, as `pastPart` answers, or undefined. */
+function knownEnd(ends: PartEnds, key: string, limit: number): number | undefined {
+  const found = ends.get(key);
+  if (found === undefined) return undefined;
+  if (found.to !== -1) return found.to <= limit ? found.to : -1;
+  return limit <= found.limit ? -1 : undefined;
 }
 
 /**
@@ -974,47 +990,64 @@ function opening(end: string): string {
  * quotes only, and a line with one is read both ways. In a `$( )` or `<( )`
  * outside double quotes, whose text begins at `comments`, a `#` there or
  * after a space, a tab or a line break begins a comment to the end of its
- * line.
+ * line. Where each part inside ends is kept in `ends`, and read from there.
  */
 function pastPart(
   command: string,
   from: number,
   end: "}" | ")" | "]",
-  limit = command.length,
+  limit: number,
+  ends: PartEnds,
   comments = -1,
 ): number {
-  const parts: Part[] = [{ end, open: 0, comments }];
+  // A `#` that begins the text of a `$( )` is a comment there, and in a `( )` inside it is not.
+  const keyOf = (part: Part) => {
+    const first = part.comments === part.from && command[part.from] === "#";
+    return `${part.end}${part.comments === -1 ? "" : first ? "#!" : "#"}${part.from}`;
+  };
+  const parts: Part[] = [];
   let at = from;
-  while (at < limit) {
+  /** Enters a part whose text begins at `at`, or goes past it where its end is known: false when that is not before `limit`. */
+  const enter = (end: string, comments = -1): boolean => {
+    const part = { end, from: at, comments };
+    const to = knownEnd(ends, keyOf(part), limit);
+    if (to === undefined) parts.push(part);
+    else if (to === -1) return false;
+    else at = to;
+    return true;
+  };
+  let going = enter(end, comments);
+  while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as Part;
     const char = command[at] as string;
     const next = at + 1 < limit ? command[at + 1] : undefined;
     const before = command[at - 1] ?? "";
     at += 1;
     if (char === "\\") at += 1;
-    else if (char === part.end && part.open === 0) {
+    else if (char === part.end) {
       parts.pop();
-      if (parts.length === 0) return at;
+      ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
-    else if (char === "#" && part.comments >= 0) {
+    else if (char === "#" && part.comments !== -1) {
       if (at - 1 !== part.comments && !BEFORE_A_COMMENT.test(before)) continue;
       const lineEnd = command.indexOf("\n", at);
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
-    } else if (char === "`") parts.push({ end: "`", open: 0, comments: -1 });
+    } else if (char === "`") going = enter("`");
     else if (char === "$" && next === "{" && opening(part.end) === "") {
-      parts.push({ end: "}", open: 0, comments: -1 });
       at += 1;
+      going = enter("}");
     } else if (part.end === '"') {
       if (char === "$" && (next === "(" || next === "[")) {
-        parts.push({ end: next === "(" ? ")" : "]", open: 0, comments: -1 });
         at += 1;
+        going = enter(next === "(" ? ")" : "]");
       }
-    } else if (char === '"') parts.push({ end: '"', open: 0, comments: -1 });
+    } else if (char === '"') going = enter('"');
     else if (char === "'" || (char === "$" && next === "'")) {
       at = pastSingleQuote(command, at, char === "$", limit);
-    } else if (char === opening(part.end)) part.open += 1;
-    else if (char === part.end) part.open -= 1;
+    } else if (char === opening(part.end)) going = enter(part.end, part.comments);
   }
+  if (going && parts.length === 0) return at;
+  for (const part of parts) ends.set(keyOf(part), { to: -1, limit });
   return -1;
 }
 
@@ -1032,18 +1065,24 @@ function pastSingleQuote(command: string, at: number, ansi: boolean, limit: numb
 /** The shell a line is read as: the bash a Mac comes with, 3.2, or zsh, the shell a Mac's Terminal opens. */
 type Shell = "bash" | "zsh";
 
-/** A part of a line that `zshPastPart` is inside: `Part`, and how zsh reads the quotes and `case` in it. */
-interface ZshPart extends Part {
+/** What kind of part of a line `zshPastPart` is inside: what ends it, and how zsh reads the quotes in it. */
+interface ZshKind {
+  end: string;
   /** Whether a single quote and `$'` are plain characters in it: inside double quotes and in arithmetic. */
   plainQuotes: boolean;
   /** Whether it is arithmetic, in which a double quote is a plain character too. */
   math: boolean;
-  /** In a `$( )`, the `case` commands open in it, in which a `)` ends a pattern. */
-  cases: number;
 }
 
-function zshPart(end: string, plainQuotes: boolean, math = false): ZshPart {
-  return { end, open: 0, comments: -1, plainQuotes, math, cases: 0 };
+function zshPart(end: string, plainQuotes: boolean, math = false): ZshKind {
+  return { end, plainQuotes, math };
+}
+
+/** A part of a line that `zshPastPart` is inside: its kind, where its text begins, and the `case` commands open in it. */
+interface ZshPart extends ZshKind {
+  from: number;
+  /** In a `$( )`, the `case` commands open in it, in which a `)` ends a pattern. */
+  cases: number;
 }
 
 /** What ends a word, for a `case` or an `esac` in a `$( )`. */
@@ -1078,9 +1117,9 @@ function caseAt(command: string, at: number, part: ZshPart): number {
 
 /**
  * `pastPart` as zsh finds the end of a `${ }`, or of arithmetic, `(( ))`,
- * `$(( ))` or `$[ ]`, whose `first` part says which. In arithmetic and
- * inside double quotes, a `${ }` there among them, a single quote and `$'`
- * are plain characters, and in arithmetic a double quote too. A `${ }`
+ * `$(( ))` or `$[ ]`, whose `first` kind of part says which. In arithmetic
+ * and inside double quotes, a `${ }` there among them, a single quote and
+ * `$'` are plain characters, and in arithmetic a double quote too. A `${ }`
  * holds its own `)`, and elsewhere a `{` in it opens a pair of braces that
  * its next `}` ends, as in `${B:-{}x}`. A `$( )` is passed over whole, with
  * its quotes, its parentheses and the patterns of a `case` in it.
@@ -1088,45 +1127,60 @@ function caseAt(command: string, at: number, part: ZshPart): number {
 function zshPastPart(
   command: string,
   from: number,
-  first: ZshPart,
-  limit = command.length,
+  first: ZshKind,
+  limit: number,
+  ends: PartEnds,
 ): number {
-  const parts: ZshPart[] = [first];
+  const keyOf = (part: ZshPart) =>
+    `${part.end}${part.plainQuotes ? "q" : ""}${part.math ? "m" : ""}${part.from}`;
+  const parts: ZshPart[] = [];
   let at = from;
-  while (at < limit) {
+  /** Enters a part whose text begins at `at`, or goes past it where its end is known: false when that is not before `limit`. */
+  const enter = (kind: ZshKind): boolean => {
+    const part = { ...kind, from: at, cases: 0 };
+    const to = knownEnd(ends, keyOf(part), limit);
+    if (to === undefined) parts.push(part);
+    else if (to === -1) return false;
+    else at = to;
+    return true;
+  };
+  let going = enter(first);
+  while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as ZshPart;
     const char = command[at] as string;
     const next = at + 1 < limit ? command[at + 1] : undefined;
     if (part.end === ")" && !part.math) part.cases += caseAt(command, at, part);
     at += 1;
     if (char === "\\") at += 1;
-    else if (char === part.end && part.open === 0 && part.cases === 0) {
+    else if (char === part.end && part.cases === 0) {
       parts.pop();
-      if (parts.length === 0) return at;
+      ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
-    else if (char === "`") parts.push(zshPart("`", false));
+    else if (char === "`") going = enter(zshPart("`", false));
     else if (char === "$" && next === "{") {
-      parts.push(zshPart("}", part.plainQuotes));
       at += 1;
+      going = enter(zshPart("}", part.plainQuotes));
     } else if (char === "$" && next === "(") {
-      // `$((` as arithmetic, with its second `(` open.
+      // `$((` as arithmetic, whose second `(` then opens a pair of its own.
       const math = at + 1 < limit && command[at + 1] === "(";
-      parts.push({ ...zshPart(")", math, math), open: math ? 1 : 0 });
-      at += math ? 2 : 1;
-    } else if (char === "$" && next === "[") {
-      parts.push(zshPart("]", true, true));
       at += 1;
+      going = enter(zshPart(")", math, math));
+    } else if (char === "$" && next === "[") {
+      at += 1;
+      going = enter(zshPart("]", true, true));
     } else if (char === '"') {
-      if (!part.math) parts.push(zshPart('"', true));
+      if (!part.math) going = enter(zshPart('"', true));
     } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
       at = pastSingleQuote(command, at, char === "$", limit);
     } else if (
       char === opening(part.end) ||
       (char === "{" && part.end === "}" && !part.plainQuotes)
     ) {
-      part.open += 1;
-    } else if (char === part.end && part.open > 0) part.open -= 1;
+      going = enter(part);
+    }
   }
+  if (going && parts.length === 0) return at;
+  for (const part of parts) ends.set(keyOf(part), { to: -1, limit });
   return -1;
 }
 
@@ -1159,13 +1213,35 @@ export function shellCommandWords(command: string): string[][] {
   return readAsTheShell(command, 0);
 }
 
+/** The length from which a word is left out of `wordsKey`, and compared on its own. */
+const LONG_WORD = 64;
+
+/**
+ * A key shared by every command with the same words, made without reading a
+ * long word through, which a substitution inside others can make as long as
+ * the line: such a word stands as its length, and is compared on its own.
+ */
+function wordsKey(words: readonly string[]): string {
+  return words.map((word) => (word.length > LONG_WORD ? `\0${word.length}` : word)).join("\0");
+}
+
 /** `shellCommandWords`, inside as many quoted words after a program that runs another. */
 function readAsTheShell(command: string, inside: number): string[][] {
   const { commands, runLines, zshMayDiffer } = readAs(command, "bash");
   if (zshMayDiffer) {
     const zsh = readAs(command, "zsh");
-    const found = new Set(commands.map((words) => JSON.stringify(words)));
-    for (const words of zsh.commands) if (!found.has(JSON.stringify(words))) commands.push(words);
+    const found = new Map<string, string[][]>();
+    for (const words of commands) {
+      const key = wordsKey(words);
+      const same = found.get(key);
+      if (same === undefined) found.set(key, [words]);
+      else same.push(words);
+    }
+    const isFound = (words: readonly string[]) =>
+      (found.get(wordsKey(words)) ?? []).some(
+        (other) => other.length === words.length && other.every((word, at) => word === words[at]),
+      );
+    for (const words of zsh.commands) if (!isFound(words)) commands.push(words);
     const lines = new Set(runLines);
     for (const line of zsh.runLines) if (!lines.has(line)) runLines.push(line);
   }
@@ -1191,6 +1267,7 @@ function readAs(command: string, shell: Shell): Reading {
   const commands: string[][] = [];
   const runLines: string[] = [];
   let zshMayDiffer = false;
+  const ends: PartEnds = new Map();
   /** The here-documents begun on the line, each with the `$( )`, `<( )` or backticks it was begun in. */
   let heres: { end: string; tabs: boolean; frame: Frame }[] = [];
   const frames: Frame[] = [frameAt("", 0, -1, command.length)];
@@ -1258,7 +1335,7 @@ function readAs(command: string, shell: Shell): Reading {
       while (to < limit && command[to] !== "`") to += command[to] === "\\" ? 2 : 1;
       closeAt = to < limit ? to : -1;
     } else if (end === ")" && shell === "bash") {
-      const past = pastPart(command, from, ")", limit, quoted ? -1 : from);
+      const past = pastPart(command, from, ")", limit, ends, quoted ? -1 : from);
       closeAt = past === -1 ? -1 : past - 1;
     }
     frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt);
@@ -1273,8 +1350,8 @@ function readAs(command: string, shell: Shell): Reading {
     zshMayDiffer = true;
     const end =
       shell === "bash"
-        ? pastPart(command, from, ")", frame.limit)
-        : zshPastPart(command, from, zshPart(")", true, true), frame.limit);
+        ? pastPart(command, from, ")", frame.limit, ends)
+        : zshPastPart(command, from, zshPart(")", true, true), frame.limit, ends);
     return end !== -1 && command[end] === ")" ? end - 1 : -1;
   };
   /** Opens a `$( )`, or a `$(( ))`, whose text is arithmetic, and goes past its opening. */
@@ -1289,15 +1366,19 @@ function readAs(command: string, shell: Shell): Reading {
     frame.arithmeticTo = end;
     at += 3;
   };
-  /** Opens a `$[ ]`, the older form of `$(( ))`, and goes past its opening. */
+  /** Opens a `$[ ]`, the older form of `$(( ))`, where its `]` ends it, and goes past its opening. */
   const bracketed = () => {
     zshMayDiffer = true;
     const end =
       shell === "bash"
-        ? pastPart(command, at + 2, "]", frame.limit)
-        : zshPastPart(command, at + 2, zshPart("]", true, true), frame.limit);
-    open("]", at + 2);
-    frame.arithmeticTo = end === -1 ? frame.limit : end - 1;
+        ? pastPart(command, at + 2, "]", frame.limit, ends)
+        : zshPastPart(command, at + 2, zshPart("]", true, true), frame.limit, ends);
+    // One that does not end is no arithmetic the shell runs, and its text is read as it is.
+    if (end === -1) add("$[");
+    else {
+      open("]", at + 2);
+      frame.arithmeticTo = end - 1;
+    }
     at += 2;
   };
   /** Whether the text being read is arithmetic, in which `<<` shifts and `#` is no comment. */
@@ -1344,8 +1425,14 @@ function readAs(command: string, shell: Shell): Reading {
     zshMayDiffer = true;
     const end =
       shell === "bash"
-        ? pastPart(command, at + 2, "}", frame.limit)
-        : zshPastPart(command, at + 2, zshPart("}", frame.quoted || inArithmetic()), frame.limit);
+        ? pastPart(command, at + 2, "}", frame.limit, ends)
+        : zshPastPart(
+            command,
+            at + 2,
+            zshPart("}", frame.quoted || inArithmetic()),
+            frame.limit,
+            ends,
+          );
     const past = end === -1 ? frame.limit : end;
     const to = inArithmetic() ? Math.min(past, frame.arithmeticTo) : past;
     add(command.slice(at, to));
@@ -1455,7 +1542,7 @@ function readAs(command: string, shell: Shell): Reading {
       at += 1;
     } else if (char === "[" && beginsSubscript()) {
       zshMayDiffer = true;
-      const end = pastPart(command, at + 1, "]", frame.limit);
+      const end = pastPart(command, at + 1, "]", frame.limit, ends);
       frame.wordTo = end === -1 ? frame.limit : end;
       add(char);
       at += 1;

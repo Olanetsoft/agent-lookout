@@ -669,6 +669,16 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
+  test("a line of (, ((, $[ or backticks tens of thousands of characters long is read in good time", () => {
+    const started = performance.now();
+    expect(matches("git push --force:*", `${"(".repeat(32_000)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", "((".repeat(16_000))).toBe(false);
+    expect(matches("git push --force:*", "$[".repeat(16_000))).toBe(false);
+    expect(matches("git push --force:*", 'echo "$["; '.repeat(3_000))).toBe(false);
+    expect(matches("git push --force:*", "`$[".repeat(10_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   test("a line of substitutions inside one another is read in good time", () => {
     const command = `${"$(".repeat(2_000)}git push --force${")".repeat(2_000)}`;
     const started = performance.now();
