@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { type AutoAnswer, ruleAnsweredEvent } from "@collector/answers/ruleAnswers";
 import { createEventStore, EVENT_CAPACITY } from "@collector/eventStore";
 import type { SessionEvent } from "@core/sessions/session";
 
@@ -86,6 +87,21 @@ test("with the id of the event a caller holds, one added after it in the same mi
   ]);
   const [next] = store.list();
   expect(store.list({ since: next?.at, after: next?.id })).toEqual([]);
+});
+
+test("a rule's answers to two sessions in the same millisecond each reach a caller that asks between them", () => {
+  const store = createEventStore();
+  const verdict: AutoAnswer = {
+    decision: "allow",
+    rule: { id: "aaaaaaaaaaaa", decision: "allow", tool: "Read" },
+  };
+  store.add([ruleAnsweredEvent(null, "claude-code:a", "Read", verdict, 100)]);
+  const [held] = store.list();
+  store.add([ruleAnsweredEvent(null, "claude-code:b", "Read", verdict, 100)]);
+  expect(store.list({ since: held?.at, after: held?.id }).map((item) => item.sessionId)).toEqual([
+    "claude-code:b",
+  ]);
+  expect(store.list().map((item) => item.sessionId)).toEqual(["claude-code:b", "claude-code:a"]);
 });
 
 test("with the id of the event a caller holds, events added once the clock is set back come once each", () => {
