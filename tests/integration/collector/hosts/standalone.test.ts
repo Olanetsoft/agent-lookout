@@ -20,8 +20,11 @@ import {
 
 type Signal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
-/** A stand-in for the process the host runs in: it records the signals it is given and every exit. */
-function standInProcess() {
+/**
+ * A stand-in for the process the host runs in: it records the signals it is
+ * given and every exit. Its output is a terminal's unless `terminal` is false.
+ */
+function standInProcess(terminal = true) {
   const listeners = new Map<Signal, () => void>();
   const exits: number[] = [];
   return {
@@ -29,6 +32,11 @@ function standInProcess() {
       once(signal: Signal, listener: () => void) {
         listeners.set(signal, listener);
       },
+      on(signal: Signal, listener: () => void) {
+        listeners.set(signal, listener);
+      },
+      stdout: { isTTY: terminal },
+      stderr: { isTTY: terminal },
       exit(code: number) {
         exits.push(code);
       },
@@ -38,7 +46,8 @@ function standInProcess() {
     /** Sends a signal, as Ctrl+C or `kill` would, if the host listens for it. */
     send(signal: Signal) {
       const listener = listeners.get(signal);
-      listeners.delete(signal);
+      // The host listens for SIGHUP each time, and for the others once.
+      if (signal !== "SIGHUP") listeners.delete(signal);
       listener?.();
     },
   };
@@ -181,8 +190,8 @@ async function isolatedEnv(overrides: Record<string, string> = {}) {
 }
 
 /** Starts the host and makes sure it is stopped when the test finishes, however it ends. */
-async function start(distDir: string, env: Record<string, string>) {
-  const proc = standInProcess();
+async function start(distDir: string, env: Record<string, string>, terminal = true) {
+  const proc = standInProcess(terminal);
   const out = printer();
   const address = await runStandalone({ distDir, env, print: out.print, process: proc.host });
   onTestFinished(async () => {
@@ -567,6 +576,20 @@ describe("the standalone host", () => {
 
     await vi.waitFor(() => expect(host.exits).toEqual([0]));
     await expect(request(port, "/api/health")).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
+  });
+
+  test("with its output going to a file, a terminal closing leaves it running, and SIGTERM still stops it", async () => {
+    const { env } = await isolatedEnv();
+    const host = await start(await distFolder(true), env, false);
+    const { port } = host.address as AddressInfo;
+
+    host.send("SIGHUP");
+    host.send("SIGHUP");
+
+    expect(host.exits).toEqual([]);
+    expect((await request(port, "/api/health")).status).toBe(200);
+    host.send("SIGTERM");
+    await vi.waitFor(() => expect(host.exits).toEqual([0]));
   });
 
   test("a port that is already taken is reported in plain words", async () => {

@@ -30,7 +30,12 @@ export interface Printer {
 /** What the host needs from the process it runs in. `npm start` passes `process`. */
 export interface HostProcess {
   /** Listens once for a signal that asks the server to stop. */
-  once(signal: "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): unknown;
+  once(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  /** Listens for each SIGHUP, which a terminal sends as it closes. */
+  on(signal: "SIGHUP", listener: () => void): unknown;
+  /** Where it prints: `isTTY` is true for a terminal. */
+  stdout: { isTTY?: boolean };
+  stderr: { isTTY?: boolean };
   /** Ends the process with this exit code. */
   exit(code: number): void;
 }
@@ -55,6 +60,11 @@ export interface StandaloneOptions {
 /**
  * Starts the standalone server and stops it on SIGINT or SIGTERM, or on SIGHUP
  * when its terminal closes, ending the process with 0 once it has closed.
+ *
+ * A start whose output goes to a file or a pipe, as one run in the background
+ * does, keeps running on SIGHUP. `nohup` cannot do that for it: Node puts the
+ * SIGHUP that `nohup` ignores back to its default as it starts, so a handler
+ * that does nothing is what keeps it.
  *
  * A problem the person can act on, such as a refused address, a taken port or a
  * missing build, is printed as a sentence and ends the process with 1.
@@ -126,7 +136,12 @@ export async function runStandalone(options: StandaloneOptions): Promise<Address
   };
   host.once("SIGINT", shutDown);
   host.once("SIGTERM", shutDown);
-  host.once("SIGHUP", shutDown);
+  let hungUp = false;
+  host.on("SIGHUP", () => {
+    if (hungUp || !(host.stdout.isTTY || host.stderr.isTTY)) return;
+    hungUp = true;
+    shutDown();
+  });
 
   return address;
 }
