@@ -5,6 +5,7 @@ import zlib from "node:zlib";
 import {
   continuedDeepseekHarnessWait,
   deepseekHarnessStatusOf,
+  deepseekHarnessWaitIds,
   type DeepseekHarnessChild,
   type DeepseekHarnessTurn,
   type DeepseekHarnessWait,
@@ -61,10 +62,10 @@ export const RECHECK_MS = 60_000;
 /** How often, at most, `ps` is asked which programs run, while a session's status depends on it. */
 export const PROCESS_CHECK_MS = 10_000;
 
-/** The most sessions shown, newest first. */
+/** The most sessions shown. */
 export const MAX_SESSIONS = 200;
 
-/** The most subagents' logs of the sessions shown read past their first line, newest first. */
+/** The most subagents' logs of the sessions shown read past their first line. */
 export const MAX_CHILD_LOGS = 200;
 
 /** The most logs whose first line is read on one poll, newest first. The rest wait for the next. */
@@ -260,17 +261,18 @@ interface Family {
  *
  * Each poll finds the logs of format 4 written in the last day
  * (`logFiles.ts`), and reads the first line of each it has not read before,
- * at most 400 a poll. Of those, the 200 newest sessions that are not a
- * subagent's are shown, and their logs, and those of their subagents, the
- * 200 newest, are read on (`logReader.ts`), one at a time, as bytes
- * (`lines.ts`), undoing Zstandard with `node:zlib` one frame at a time
- * (`zstdFrames.ts`). While a session's status depends on it, it asks `ps`
- * when each program that could write a session started (`processes.ts`), at
- * most every 10 seconds, and sooner, though not within 2 seconds of the last
- * ask, when a session is written after `ps` showed no `node` or DeepSeek
- * Harness program, or up to 2 seconds before. Nothing else is opened: not
- * `session.lock`, which is never looked up, not DeepSeek Harness's settings
- * or keys.
+ * at most 400 a poll. Of those, 200 sessions that are not a subagent's are
+ * shown, those that needed you at the last poll first and then the newest.
+ * Their logs, and 200 logs of their subagents, those whose wait held their
+ * session there first and then the newest, are read on (`logReader.ts`), one
+ * at a time, as bytes (`lines.ts`), undoing Zstandard with `node:zlib` one
+ * frame at a time (`zstdFrames.ts`). While a session's status depends on it,
+ * it asks `ps` when each program that could write a session started
+ * (`processes.ts`), at most every 10 seconds, and sooner, though not within
+ * 2 seconds of the last ask, when a session is written after `ps` showed no
+ * `node` or DeepSeek Harness program, or up to 2 seconds before. Nothing else
+ * is opened: not `session.lock`, which is never looked up, not DeepSeek
+ * Harness's settings or keys.
  *
  * A session's status is `deepseekHarnessStatusOf`'s. A Node.js that cannot
  * read Zstandard, as before 22.15, shows only uncompressed logs, and says so.
@@ -319,6 +321,8 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
   let clock = startDshClockGuard();
   /** Each session's wait on the last poll, so a wait that goes on keeps its time. */
   let waits = new Map<string, DeepseekHarnessWait>();
+  /** The subagents' logs whose wait held their session as needing you on the last poll. */
+  let heldLogs = new Set<string>();
 
   const psRuns = platform === "darwin" || platform === "linux";
   const systemNote = psRuns ? null : platform === "win32" ? WINDOWS_NOTE : OTHER_SYSTEM_NOTE;
@@ -421,9 +425,11 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
         children: [],
       });
     }
-    // Newest first by its own log's last write, the newer log's for one of a newer format, so both kinds
-    // compete for the 200 shown. The sort is stable, so the logs keep their order.
-    candidates.sort((a, b) => b.ownWrittenAt - a.ownWrittenAt);
+    // One that needed you at the last poll first, as a session that waits writes nothing, so newer ones
+    // cannot push it out. Then newest first by its own log's last write, the newer log's for one of a
+    // newer format, so both kinds compete for the 200 shown. The sort is stable, so the logs keep their order.
+    const needed = (family: Family) => (waits.has(sessionIdOf(family.folderName)) ? 1 : 0);
+    candidates.sort((a, b) => needed(b) - needed(a) || b.ownWrittenAt - a.ownWrittenAt);
     for (const family of candidates) add(family);
 
     const children = new Map<string, DeepseekHarnessHeader>();
@@ -447,14 +453,19 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
       familyOf(header)?.children.push({ ref, header, log: null });
     }
 
-    // One log at a time: each session's own, then the newest of its subagents'.
+    // One log at a time: each session's own, then the newest of its subagents', those whose wait held
+    // their session as needing you at the last poll first, as a log that waits writes nothing.
     for (const family of families) {
       if (family.ref !== null) family.log = await reader.readOn(family.ref, true);
     }
+    const held = (child: Family["children"][number]) => (heldLogs.has(child.ref.path) ? 1 : 0);
     const toRead = families
       .flatMap((family) => family.children)
       .sort(
-        (a, b) => b.ref.info.mtimeMs - a.ref.info.mtimeMs || a.ref.path.localeCompare(b.ref.path),
+        (a, b) =>
+          held(b) - held(a) ||
+          b.ref.info.mtimeMs - a.ref.info.mtimeMs ||
+          a.ref.path.localeCompare(b.ref.path),
       )
       .slice(0, MAX_CHILD_LOGS);
     for (const child of toRead) child.log = await reader.readOn(child.ref, false);
@@ -510,6 +521,7 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
       finder.forget();
       reader.keepOnly(new Set());
       waits = new Map();
+      heldLogs = new Set();
       if (named) {
         const cannotSay = psCannotSay();
         return result(
@@ -552,7 +564,7 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
           checkedAt,
         );
         writes.push(childWrite);
-        // One not read on, as past the newest 200, counts for nothing. One too long, stuck, or whose
+        // One not read on, as past the 200, counts for nothing. One too long, stuck, or whose
         // read on failed, which leaves it read only to its first line, counts as a turn not known.
         const log = child.log;
         if (log === null) continue;
@@ -596,6 +608,7 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
         : null;
 
     const nextWaits = new Map<string, DeepseekHarnessWait>();
+    const nextHeld = new Set<string>();
     let tooLong = false;
     let unread = false;
     const sessions = facts.map(({ family, own, children, writtenAt, anyUnknown }) => {
@@ -642,6 +655,11 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
         const wait = continuedDeepseekHarnessWait(waits.get(id), status.wait);
         nextWaits.set(id, wait);
         status.since = wait.since;
+        // A subagent's log whose wait is part of it, so newer logs cannot push it out of those read.
+        for (const { ref, turn } of children) {
+          const holds = deepseekHarnessWaitIds(turn).some((one) => wait.ids.includes(one));
+          if (holds) nextHeld.add(ref.path);
+        }
       }
       if (family.log?.mark === "too-long") tooLong = true;
       if (
@@ -662,6 +680,7 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
       });
     });
     waits = nextWaits;
+    heldLogs = nextHeld;
 
     if (zstd === null && found.compressed > 0 && sessions.length === 0) {
       return result(

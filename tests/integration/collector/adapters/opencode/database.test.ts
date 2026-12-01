@@ -778,6 +778,32 @@ describe.skipIf(sqlite === null)("reading OpenCode's database with the real sqli
       expect(read.rows.map((row) => [row.id, row.message?.askedAt])).toEqual([[A, null]]);
     });
 
+    test("keeps its session among the 200 asked for, however many sessions were written since", async () => {
+      const now = Date.now();
+      const asked = now - 30 * MINUTE;
+      const newer = Array.from({ length: MAX_SESSIONS }, (_, index) => sessionId(`n${index}`));
+      const { file } = await makeDatabase([
+        ...underWay(
+          A,
+          "1",
+          [toolData({ status: "running", tool: "question", startedAt: asked })],
+          asked,
+        ),
+        // One whose question was answered is cut by its last write, as before.
+        ...underWay(B, "2", [toolData({ status: "completed", tool: "question" })], asked),
+        ...newer.flatMap((id, index) => idleSession(id, `n${index}`, now - MINUTE - index * 1000)),
+      ]);
+      const read = await readNow(file, now);
+      expect(read.state).toBe("read");
+      expect(read.rows).toHaveLength(MAX_SESSIONS);
+      const ids = read.rows.map((row) => row.id);
+      expect(ids[0]).toBe(A);
+      expect(read.rows[0]?.message?.askedAt).toBe(asked);
+      expect(ids).not.toContain(B);
+      // The oldest of the newer ones gives way to it, and the rest stay newest first.
+      expect(ids.slice(1)).toEqual(newer.slice(0, MAX_SESSIONS - 1));
+    });
+
     test("is looked for through OpenCode's index of a message's parts, and in no other part", async () => {
       const { file } = await makeDatabase([]);
       const plan = execFileSync(sqlite as string, ["-init", "/dev/null", "-batch", file], {

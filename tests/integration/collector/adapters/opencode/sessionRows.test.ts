@@ -33,6 +33,7 @@ import {
   sessionV2Row,
   text,
   textData,
+  toolData,
   userData,
   V2_SCHEMA,
   type SessionV2Fields,
@@ -299,6 +300,37 @@ describe.skipIf(sqlite === null)("OpenCode's sessions, with the real sqlite3", (
       expect(printed.filter((row) => row.v2 === 1)).toHaveLength(MAX_SESSIONS / 2);
       expect(printed[0]?.id).toBe(sessionId("o0"));
       expect(printed.at(-1)?.id).toBe(sessionId(`n${MAX_SESSIONS / 2 - 1}`));
+    });
+
+    test("a session of 1.x with a question open stays among the 200, however many of either kind were written since", async () => {
+      const now = Date.now();
+      const asked = now - 30 * MINUTE;
+      const reply = messageId("a1");
+      const rows = [
+        sessionRow({ id: A, updatedAt: asked }),
+        messageRow({
+          id: reply,
+          sessionId: A,
+          createdAt: asked,
+          data: assistantData({ createdAt: asked }),
+        }),
+        partRow({
+          id: partId("a1"),
+          messageId: reply,
+          sessionId: A,
+          createdAt: asked,
+          data: toolData({ status: "running", tool: "question", startedAt: asked }),
+        }),
+      ];
+      for (let index = 0; index < MAX_SESSIONS; index += 1) {
+        rows.push(
+          ...v1Session(sessionId(`o${index}`), `o${index}`, now - (2 * index + 1) * 1000),
+          sessionV2Row({ id: sessionId(`n${index}`), updatedAt: now - (2 * index + 2) * 1000 }),
+        );
+      }
+      const sessions = await listed(await makeDatabase(both, rows));
+      expect(sessions.size).toBe(MAX_SESSIONS);
+      expect(sessions.get(A)).toMatchObject({ status: "needs-you", waitingReason: "question" });
     });
 
     test("the plan finds each row of session_v2 through an index, and each side stops at 200", async () => {

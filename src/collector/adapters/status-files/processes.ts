@@ -1,10 +1,12 @@
 import { EARLIEST_PLAUSIBLE_TIME_MS, plausibleTime } from "../../../core/time.ts";
+import type { IsZombie } from "../../processes/linuxProcesses.ts";
 import {
   processStartTime,
   SAME_START_WITHIN_MS,
   START_CHECK_TTL_MS,
   type ReadProcessStarts,
 } from "../../processes/processStart.ts";
+import { runPs } from "../../processes/ps.ts";
 
 /**
  * Telling whether a status file's process still runs.
@@ -39,7 +41,57 @@ import {
  * On Linux `ps` works a start out again from the clock each time, and Windows
  * has no `ps`, so there a pid that another program has before its process was
  * found gone is not told from the agent's.
+ *
+ * A process that has ended and whose parent has not collected it, a zombie,
+ * still answers signal 0. On a Mac the same `ps` says its state, and one whose
+ * state begins with `Z` is gone. On Linux, on every poll, its `stat` says so,
+ * when its `task` folder names no thread but its main one
+ * (`createZombieCheck`). A state that cannot be read says nothing.
  */
+
+/** What `ps` printed of one process: when it started, and its state, such as `Ss` or `Z`, when it was asked. */
+export interface PsProcess {
+  start: string;
+  state: string | null;
+}
+
+/** When each of the given processes started, and its state, by pid. A pid `ps` says nothing about is left out. */
+export type ReadProcessStates = (pids: readonly number[]) => Promise<Map<number, PsProcess>>;
+
+/** The arguments that ask `ps` for these processes' states and when they started, and nothing else. */
+export function psStateArgs(pids: readonly number[]): string[] {
+  return ["-o", "pid=,stat=,lstart=", "-p", pids.join(",")];
+}
+
+/** Reads what `ps -o pid=,stat=,lstart= -p <pids>` printed. A line that is not a pid, a state and a time is left out. */
+export function parseProcessStates(stdout: string): Map<number, PsProcess> {
+  const found = new Map<number, PsProcess>();
+  for (const line of stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\S+)\s+(\S.*\S)\s*$/.exec(line);
+    if (match === null) continue;
+    found.set(Number(match[1]), { start: match[3] as string, state: match[2] as string });
+  }
+  return found;
+}
+
+/**
+ * Asks `ps` when these processes started and their states, in one run, in the
+ * C locale and in UTC, as `readProcessStartsWithPs` asks for the start alone.
+ */
+export const readProcessStatesWithPs: ReadProcessStates = async (pids) => {
+  if (pids.length === 0) return new Map();
+  const answer = await runPs(psStateArgs(pids), { utc: true });
+  // `ps` reports an error when one of the pids has gone and still prints the others.
+  return parseProcessStates(answer.stdout);
+};
+
+/** A reader of starts alone, as tests of the whole collector give, with no state. */
+export function withNoState(read: ReadProcessStarts): ReadProcessStates {
+  return async (pids) => {
+    const starts = await read(pids);
+    return new Map([...starts].map(([pid, start]) => [pid, { start, state: null }]));
+  };
+}
 
 /** A status file that names a process, as last read. */
 export interface NamedProcess {
@@ -68,6 +120,8 @@ interface Start {
   at: number;
   /** This start was seen ahead of the clock. */
   ahead: boolean;
+  /** Its state began with `Z`: it has ended, and its parent has not collected it. */
+  zombie: boolean;
 }
 
 export interface StatusFileProcesses {
@@ -85,11 +139,14 @@ export interface StatusFileProcesses {
 
 export function createStatusFileProcesses(options: {
   isAlive: (pid: number) => boolean;
-  /** Reads when processes started, or null where `ps` is not asked. */
-  readStarts: ReadProcessStarts | null;
+  /** Reads when processes started, and their states, or null where `ps` is not asked. */
+  readStarts: ReadProcessStates | null;
+  /** Whether a process signal 0 finds is a zombie, on every poll, or null where that is not read so. */
+  isZombie?: IsZombie | null;
   now: () => number;
 }): StatusFileProcesses {
   const { isAlive, readStarts, now } = options;
+  const isZombie = options.isZombie ?? null;
   const seen = new Map<string, Seen>();
   let lastListed: ReadonlySet<string> | null = null;
   const starts = new Map<number, Start>();
@@ -101,7 +158,7 @@ export function createStatusFileProcesses(options: {
    * process leaves what was known of it, which is kept while a file not found
    * left behind names the process, whether or not it was read this time.
    */
-  async function askStarts(read: ReadProcessStarts, pids: ReadonlySet<number>): Promise<void> {
+  async function askStarts(read: ReadProcessStates, pids: ReadonlySet<number>): Promise<void> {
     const named = new Set<number>();
     for (const { pid, gone } of seen.values()) if (!gone) named.add(pid);
     for (const pid of starts.keys()) if (!named.has(pid)) starts.delete(pid);
@@ -113,16 +170,18 @@ export function createStatusFileProcesses(options: {
     });
     if (!due) return;
 
-    const answer = await read([...pids]).catch(() => new Map<number, string>());
+    const answer = await read([...pids]).catch(() => new Map<number, PsProcess>());
     const at = now();
     for (const pid of pids) {
       const known = starts.get(pid);
-      const startedAt = processStartTime(answer.get(pid) ?? "") ?? known?.startedAt ?? null;
+      const said = answer.get(pid);
+      const startedAt = processStartTime(said?.start ?? "") ?? known?.startedAt ?? null;
       const wasAhead = known !== undefined && known.ahead && known.startedAt === startedAt;
       starts.set(pid, {
         startedAt,
         at,
         ahead: wasAhead || (startedAt !== null && startedAt > at),
+        zombie: said?.state?.startsWith("Z") === true,
       });
     }
   }
@@ -163,9 +222,18 @@ export function createStatusFileProcesses(options: {
       }
       lastListed = listed;
 
+      if (isZombie !== null) {
+        const zombies = await Promise.all(held.map(({ file }) => isZombie(file.pid)));
+        held.forEach(({ entry }, index) => {
+          if (zombies[index] === true) entry.gone = true;
+        });
+      }
       if (readStarts !== null) {
-        await askStarts(readStarts, new Set(held.map(({ file }) => file.pid)));
-        for (const { file, entry } of held) entry.gone = startedSince(file, entry);
+        const asked = held.filter(({ entry }) => !entry.gone);
+        await askStarts(readStarts, new Set(asked.map(({ file }) => file.pid)));
+        for (const { file, entry } of asked) {
+          entry.gone = startedSince(file, entry) || starts.get(file.pid)?.zombie === true;
+        }
       }
       return new Set(held.filter(({ entry }) => !entry.gone).map(({ file }) => file.fileName));
     },

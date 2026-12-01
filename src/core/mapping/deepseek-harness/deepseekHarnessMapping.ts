@@ -204,6 +204,15 @@ export interface DeepseekHarnessWait {
   ids: string[];
 }
 
+/** The IDs a turn waits on, as a wait names them: none unless it is open. */
+export function deepseekHarnessWaitIds(turn: DeepseekHarnessTurn): string[] {
+  if (turn.state !== "open") return [];
+  return [
+    ...[...turn.approvals.keys()].map((id) => `approval:${id}`),
+    ...[...turn.questions.keys()].map((id) => `question:${id}`),
+  ];
+}
+
 export interface DeepseekHarnessStatus {
   status: SessionStatus;
   since: number | null;
@@ -292,10 +301,7 @@ export function deepseekHarnessStatusOf(family: DeepseekHarnessFamily): Deepseek
       turn.state === "open" && waits(turn),
   );
   if (waiting.length > 0) {
-    const ids = waiting.flatMap((turn) => [
-      ...[...turn.approvals.keys()].map((id) => `approval:${id}`),
-      ...[...turn.questions.keys()].map((id) => `question:${id}`),
-    ]);
+    const ids = waiting.flatMap(deepseekHarnessWaitIds);
     const since = earliest(waiting.map((turn) => believed(turn.waitSince)));
     return {
       status: "needs-you",

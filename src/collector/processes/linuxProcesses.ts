@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 
 import { validPid } from "./pids.ts";
 
@@ -25,6 +25,11 @@ import { validPid } from "./pids.ts";
  * line only field 22 is kept: the program name and every other field are
  * dropped as the line is read. Nothing is written, and no other file of a
  * process, such as its command line or its environment, is opened.
+ *
+ * For status files alone, whether a process has ended and waits for its
+ * parent to collect it is read the same way (`createZombieCheck`): field 3 of
+ * its `stat`, and, for a zombie, the names in its `task` folder, its threads'
+ * IDs. Nothing else of either is kept.
  */
 
 export const BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id";
@@ -79,6 +84,55 @@ export function startTicksOf(line: string): string | null {
     .trim()
     .split(/\s+/)[19];
   return ticks !== undefined && /^\d+$/.test(ticks) ? ticks : null;
+}
+
+/**
+ * Field 3 of a `stat` line, the process's state, one letter such as `S`, `R`
+ * or `Z`, or null when the line has none. Counted from the line's last `)`,
+ * as `startTicksOf` counts.
+ */
+export function stateOf(line: string): string | null {
+  const nameEnd = line.lastIndexOf(")");
+  if (nameEnd === -1) return null;
+  const state = line
+    .slice(nameEnd + 1)
+    .trim()
+    .split(/\s+/)[0];
+  return state !== undefined && /^[A-Za-z]$/.test(state) ? state : null;
+}
+
+/** A process's threads, one folder for each, named by its ID. */
+export const taskFolderOf = (pid: number) => `/proc/${pid}/task`;
+
+/** Lists one folder of `/proc`, its names alone. Tests pass their own. */
+export type ListProcFolder = (folder: string) => Promise<string[]>;
+
+/** Whether a process has ended and waits for its parent to collect it. Never throws. */
+export type IsZombie = (pid: number) => Promise<boolean>;
+
+/**
+ * Tells a process that has ended, and whose parent has not collected it, from
+ * one that runs: such a process still answers signal 0. Its `stat` says `Z`,
+ * and so does one whose main thread has ended while other threads run, so a
+ * zombie is taken as ended only when its `task` folder names no thread but
+ * its main one, whose ID is its own. A `stat` or a folder that cannot be read,
+ * as of another user's process under `hidepid` or one in another namespace,
+ * says it runs.
+ */
+export function createZombieCheck(
+  readFile: ReadProcFile = readProcFile,
+  listFolder: ListProcFolder = (folder) => readdir(folder),
+): IsZombie {
+  return async (pid) => {
+    if (validPid(pid) === undefined) return false;
+    try {
+      if (stateOf(await readFile(statFileOf(pid))) !== "Z") return false;
+      const threads = await listFolder(taskFolderOf(pid));
+      return threads.every((name) => name === String(pid));
+    } catch {
+      return false;
+    }
+  };
 }
 
 /** The start token of each of these processes, by pid. A pid whose token cannot be read is left out. */

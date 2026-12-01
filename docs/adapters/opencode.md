@@ -124,7 +124,7 @@ LEFT JOIN message r ON r.id = (SELECT y.id FROM message y WHERE y.session_id = s
   AND <counted step> ORDER BY y.time_created DESC, y.id DESC LIMIT 1)
 WHERE s.parent_id IS NULL AND s.time_archived IS NULL
   AND s.time_updated >= CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 172800000
-ORDER BY s.time_updated DESC LIMIT 200
+ORDER BY m_asked_at DESC, s.time_updated DESC LIMIT 200
 ```
 
 where `<asking part>`, whether a part is a call that asks the person, begun and perhaps over, as [Needs you](#needs-you) says, is:
@@ -184,7 +184,7 @@ Each `data` is read only once `json_valid` says it is JSON. A message whose `dat
 
 - Root sessions only: OpenCode's subagents run in sessions of their own, with `parent_id` set.
 - Not archived.
-- Their own row written in the last 48 hours, by SQLite's clock, the newest 200, of `session` and `session_v2` together.
+- Their own row written in the last 48 hours, by SQLite's clock, 200 of them, of `session` and `session_v2` together: first those of `session` whose `m_asked_at` is not null, the latest question first, as SQLite puts a null last going down, then the newest. So sessions that ask nothing never push one that asks you a question out of the 200, however many are written after it. SQLite cannot tell a call that a killed or crashed OpenCode left `running` from one that asks, so such a session comes first too, though once `ps` has shown no OpenCode it no longer counts as asking ([Known gaps](#known-gaps)). It holds one of the 200 until a new message is written in it, such as your next prompt, or until 48 hours after its row was last written, up to a day after it leaves the list.
 - Each once. A session in `session_v2` is read from there alone, whatever its row in `session` says.
 - Then each for 24 hours after the newest of its row's `time_updated`, its newest message's and that message's parts', or for a row of `session_v2` its `time_updated`, `time_suspended` and `time_idle`. A time ahead of the clock counts as it is, so a clock set back hides no session.
 
@@ -267,11 +267,11 @@ SELECT <the 28 fields> FROM (SELECT <the fields of SESSIONS_QUERY>, NULL AS slug
     NULL AS time_suspended, NULL AS time_idle, NULL AS idle_outcome
   <the tables and conditions of SESSIONS_QUERY>
   AND NOT EXISTS (SELECT 1 FROM session_v2 w WHERE w.id = s.id)
-  ORDER BY s.time_updated DESC LIMIT 200)
+  ORDER BY m_asked_at DESC, s.time_updated DESC LIMIT 200)
 UNION ALL SELECT <the 28 fields> FROM (SELECT <the five fields above>, NULL AS m_id,
     <each other field of a message, NULL>, <the five fields above that follow them>
   FROM session_v2 v WHERE <the conditions above> ORDER BY v.time_updated DESC LIMIT 200)
-ORDER BY time_updated DESC LIMIT 200
+ORDER BY m_asked_at DESC, time_updated DESC LIMIT 200
 ```
 
 Every column read, with its line in `packages/core/src/session/sql.ts`:
@@ -295,7 +295,7 @@ Every column read, with its line in `packages/core/src/session/sql.ts`:
 
 A folder, a title or a slug is cut inside SQLite, and a time is printed only as a whole number, so a row that is not what is expected cannot fill the answer. A row of `session_v2` adds about 300 bytes to it, or 600 in `BOTH_SESSIONS_QUERY`, whose nulls `sqlite3` prints too, so about 120 KB for 200 sessions against the 4 MiB `sqlite3` may print.
 
-`session_v2_parent_idx` (`sql.ts:79`) finds the root sessions, so the question reads the rows of root sessions, and no subagent's, as `session_parent_idx` does for `session`. Neither table has an index on `time_updated`, so every root session's row is looked at, however old. With `BOTH_SESSIONS_QUERY` the check of an id in both goes through the primary key of `session_v2` alone, once for each 1.x session written in the last 48 hours. Each side stops at 200 before they are put together, so a message's fields are worked out for no more sessions than for a database of 1.x alone. `tests/integration/collector/adapters/opencode/sessionRows.test.ts` checks these plans. On a database of 50,000 sessions in each table, with 4 KB of `summary_diffs` in each row, `/usr/bin/sqlite3` 3.51.0 took about 140 ms for `BOTH_SESSIONS_QUERY` and 70 ms for `OPENCODE_2_SESSIONS_QUERY`.
+`session_v2_parent_idx` (`sql.ts:79`) finds the root sessions, so the question reads the rows of root sessions, and no subagent's, as `session_parent_idx` does for `session`. Neither table has an index on `time_updated`, so every root session's row is looked at, however old. With `BOTH_SESSIONS_QUERY` the check of an id in both goes through the primary key of `session_v2` alone, once for each 1.x session written in the last 48 hours. Each side stops at 200 before they are put together, so a message's fields are worked out for no more sessions than for a database of 1.x alone. `tests/integration/collector/adapters/opencode/sessionRows.test.ts` checks these plans. As the 1.x sessions are sorted by `m_asked_at` first, SQLite works it out for each 1.x session written in the last 48 hours before it takes 200, as it does the newest message and the counted reply. On a database of 50,000 sessions in each table, each written in the last 48 hours and added oldest first, with 4 KB of `summary_diffs` in each row and two prompts and two replies in each 1.x session, `/usr/bin/sqlite3` 3.51.0 took about 1.1 seconds for `BOTH_SESSIONS_QUERY` and 130 ms for `OPENCODE_2_SESSIONS_QUERY`.
 
 ### How a turn stands
 

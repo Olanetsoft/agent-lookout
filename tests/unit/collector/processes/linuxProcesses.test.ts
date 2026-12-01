@@ -5,9 +5,12 @@ import {
   bootIdOf,
   createPidNamespaceRead,
   createStartTokenReader,
+  createZombieCheck,
   PID_NAMESPACE_FILE,
   startTicksOf,
+  stateOf,
   statFileOf,
+  taskFolderOf,
 } from "@collector/processes/linuxProcesses";
 import { BOOT_ID, PID_NAMESPACE, startToken } from "@tests/fixtures/qwen-code/qwenCode";
 
@@ -15,10 +18,10 @@ import { BOOT_ID, PID_NAMESPACE, startToken } from "@tests/fixtures/qwen-code/qw
  * A `/proc/<pid>/stat` line as Linux writes it: the pid, the program name in
  * brackets, then fields 3 to 52, with generic values and the start, field 22.
  */
-function statLine(pid: number, name: string, ticks: number | string): string {
+function statLine(pid: number, name: string, ticks: number | string, state = "S"): string {
   // Fields 3 to 21: the state, the parent, the group and the session, the
   // terminal, the flags, the faults, the times, the priority and the threads.
-  const before = ["S", "1", `${pid}`, `${pid}`, "34817", `${pid}`, "4194560", "1200", "0", "0"];
+  const before = [state, "1", `${pid}`, `${pid}`, "34817", `${pid}`, "4194560", "1200", "0", "0"];
   const times = ["0", "12", "4", "0", "0", "20", "0", "11", "0"];
   const after = Array.from({ length: 30 }, (_, index) => `${index}`);
   return `${pid} (${name}) ${[...before, ...times, `${ticks}`, ...after].join(" ")}\n`;
@@ -65,6 +68,80 @@ describe("startTicksOf", () => {
     ["an empty line", ""],
   ])("a line with %s has none", (_what, line) => {
     expect(startTicksOf(line)).toBeNull();
+  });
+});
+
+describe("stateOf", () => {
+  test("is field 3 of a stat line, counted from the line's last bracket", () => {
+    for (const state of ["S", "R", "Z", "D", "t"]) {
+      expect(stateOf(statLine(41001, "node", 42, state)), state).toBe(state);
+    }
+    expect(stateOf(statLine(41001, "x) Z 1 (y", 42))).toBe("S");
+  });
+
+  test.each([
+    ["no bracket", "41001 node Z 1 2 3"],
+    ["no field after the name", "41001 (node)\n"],
+    ["a state of more than one letter", "41001 (node) ZZ 1 2 3\n"],
+    ["an empty line", ""],
+  ])("a line with %s has none", (_what, line) => {
+    expect(stateOf(line)).toBeNull();
+  });
+});
+
+describe("createZombieCheck", () => {
+  /** A zombie check over `/proc` held in memory, with each `task` folder's names. */
+  function checkOver(files: Record<string, string | Error>, tasks: Record<string, string[]>) {
+    const proc = standInProc(files);
+    const listed: string[] = [];
+    const check = createZombieCheck(proc.readFile, async (folder) => {
+      listed.push(folder);
+      const names = tasks[folder];
+      if (names === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return names;
+    });
+    return { check, asked: proc.asked, listed };
+  }
+
+  test("is a process whose stat says Z and whose task folder names no thread but its own", async () => {
+    const { check, asked, listed } = checkOver(
+      { [statFileOf(41001)]: statLine(41001, "node", 42, "Z") },
+      { [taskFolderOf(41001)]: ["41001"] },
+    );
+    expect(await check(41001)).toBe(true);
+    expect(asked).toEqual(["/proc/41001/stat"]);
+    expect(listed).toEqual(["/proc/41001/task"]);
+  });
+
+  test("is not one whose main thread has ended while another runs, as its stat says Z too", async () => {
+    const { check } = checkOver(
+      { [statFileOf(41001)]: statLine(41001, "node", 42, "Z") },
+      { [taskFolderOf(41001)]: ["41001", "41007"] },
+    );
+    expect(await check(41001)).toBe(false);
+  });
+
+  test("is not one that runs, and its task folder is never listed", async () => {
+    const { check, listed } = checkOver({ [statFileOf(41001)]: statLine(41001, "node", 42) }, {});
+    expect(await check(41001)).toBe(false);
+    expect(listed).toEqual([]);
+  });
+
+  test("is not one whose stat or task folder cannot be read, as under hidepid or in another namespace", async () => {
+    const denied = Object.assign(new Error("EACCES"), { code: "EACCES" });
+    const { check } = checkOver(
+      { [statFileOf(41001)]: denied, [statFileOf(41002)]: statLine(41002, "node", 42, "Z") },
+      {},
+    );
+    expect(await check(41001)).toBe(false);
+    expect(await check(41002)).toBe(false);
+    expect(await check(41003)).toBe(false);
+  });
+
+  test("reads nothing for a number that is not a pid", async () => {
+    const { check, asked } = checkOver({}, {});
+    for (const pid of [0, -1, 1.5, Number.NaN]) expect(await check(pid)).toBe(false);
+    expect(asked).toEqual([]);
   });
 });
 

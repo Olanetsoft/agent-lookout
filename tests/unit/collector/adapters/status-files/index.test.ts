@@ -35,14 +35,16 @@ function setUp(options: Partial<StatusFileAdapterOptions> = {}) {
   const clock = { now: NOW };
   const files = memoryFiles(() => clock.now);
   const alive = new Set<number>();
+  const zombies = new Set<number>();
   const adapter = createStatusFileAdapter({
     env: {},
     homeDir: HOME,
     now: () => clock.now,
     io: files.io,
     isAlive: (pid) => alive.has(pid),
-    // Where `ps` is never asked, unless a test says otherwise.
+    // Where `ps` is never asked, unless a test says otherwise, and /proc is held in memory.
     platform: "linux",
+    isZombie: (pid) => Promise.resolve(zombies.has(pid)),
     ...options,
   });
   /** Moves the clock on and polls. */
@@ -50,7 +52,7 @@ function setUp(options: Partial<StatusFileAdapterOptions> = {}) {
     clock.now += afterMs;
     return adapter.poll();
   };
-  return { clock, files, alive, adapter, poll, first: () => adapter.poll() };
+  return { clock, files, alive, zombies, adapter, poll, first: () => adapter.poll() };
 }
 
 /** Writes a file in the folder. */
@@ -64,7 +66,10 @@ function facts(read: number, skipped: number) {
     { label: "Read", value: "every 2 seconds" },
     { label: "Files read", value: String(read) },
     { label: "Files skipped", value: String(skipped) },
-    { label: "Process check", value: "signal 0 alone, every 2 seconds" },
+    {
+      label: "Process check",
+      value: "signal 0, then the state in /proc/<pid>/stat, every 2 seconds",
+    },
   ];
 }
 
@@ -486,12 +491,55 @@ describe("its sessions", () => {
     expect(asked).toEqual([[100, 200, 300]]);
     expect(result.health.watching).toEqual([
       ...facts(3, 0).slice(0, 4),
-      { label: "Process check", value: "ps -o pid=,lstart= -p <pids>" },
+      { label: "Process check", value: "ps -o pid=,stat=,lstart= -p <pids>" },
       {
         label: "Process check run",
         value: "every 30 seconds while a file's process runs, and sooner when another appears",
       },
     ]);
+  });
+
+  test("a session whose process has ended and not been collected, a zombie, is not shown, on Linux and on a Mac", async () => {
+    const linux = setUp();
+    linux.alive.add(100).add(101);
+    linux.zombies.add(100);
+    put(linux.files, "a.json", statusFile({ name: "killed", status: "waiting", pid: 100 }));
+    put(linux.files, "b.json", statusFile({ name: "api-rate-limits", pid: 101 }));
+    const onLinux = await linux.first();
+    expect(onLinux.sessions.map((session) => session.name)).toEqual(["api-rate-limits"]);
+    expect(onLinux.health.detail).toContain(
+      "1 file names a process that has ended, so its session is not shown.",
+    );
+
+    const mac = setUp({
+      platform: "darwin",
+      readProcessStates: async (pids) =>
+        new Map(
+          pids.map((pid) => [
+            pid,
+            { start: "Mon Oct  5 11:00:00 2026", state: pid === 100 ? "Z" : "S" },
+          ]),
+        ),
+    });
+    mac.alive.add(100).add(101);
+    put(mac.files, "a.json", statusFile({ name: "killed", status: "waiting", pid: 100 }));
+    put(mac.files, "b.json", statusFile({ name: "api-rate-limits", pid: 101 }));
+    expect((await mac.first()).sessions.map((session) => session.name)).toEqual([
+      "api-rate-limits",
+    ]);
+  });
+
+  test("on Windows only signal 0 is asked", async () => {
+    const { files, alive, zombies, first } = setUp({ platform: "win32" });
+    alive.add(100);
+    zombies.add(100);
+    put(files, "a.json", statusFile({ name: "api-rate-limits", pid: 100 }));
+    const result = await first();
+    expect(result.sessions.map((session) => session.name)).toEqual(["api-rate-limits"]);
+    expect(result.health.watching?.at(-1)).toEqual({
+      label: "Process check",
+      value: "signal 0 alone, every 2 seconds",
+    });
   });
 
   test("on a Mac, a copy that kept an older time goes by its since, and a copy with none is not shown", async () => {

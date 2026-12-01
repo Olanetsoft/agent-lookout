@@ -5,6 +5,7 @@ import {
   continuedDeepseekHarnessWait,
   copyDeepseekHarnessTurn,
   deepseekHarnessStatusOf,
+  deepseekHarnessWaitIds,
   PENDING_MAX,
   QUIET_MS,
   startDeepseekHarnessTurn,
@@ -448,5 +449,14 @@ describe("a wait across polls", () => {
       continuedDeepseekHarnessWait({ since: NOW - 5 * MINUTE, ids: ["approval:a"] }, wait),
     ).toBe(wait);
     expect(continuedDeepseekHarnessWait(undefined, wait)).toBe(wait);
+  });
+
+  test("names what an open turn waits on as its wait does, and nothing for any other turn", () => {
+    expect(deepseekHarnessWaitIds(fold([start(), ask(A), question("call_1")]))).toEqual([
+      `approval:${A}`,
+      "question:call_1",
+    ]);
+    expect(deepseekHarnessWaitIds(fold([start()]))).toEqual([]);
+    expect(deepseekHarnessWaitIds(fold([start(), ask(A), end("completed")]))).toEqual([]);
   });
 });

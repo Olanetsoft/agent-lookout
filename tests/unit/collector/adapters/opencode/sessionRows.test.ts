@@ -169,9 +169,15 @@ describe("the two questions", () => {
 
   test("with both, a session in session_v2 is left out of session, and each side is cut before the newest 200 are taken", () => {
     expect(BOTH_SESSIONS_QUERY).toMatch(
-      /AND NOT EXISTS \(SELECT 1 FROM session_v2 w WHERE w\.id = s\.id\) ORDER BY s\.time_updated DESC LIMIT 200\) UNION ALL SELECT id, [\w, ]+ FROM \(SELECT substr\(v\.id, 1, 68\) AS id/,
+      /AND NOT EXISTS \(SELECT 1 FROM session_v2 w WHERE w\.id = s\.id\) ORDER BY m_asked_at DESC, s\.time_updated DESC LIMIT 200\) UNION ALL SELECT id, [\w, ]+ FROM \(SELECT substr\(v\.id, 1, 68\) AS id/,
     );
-    expect(BOTH_SESSIONS_QUERY.endsWith(") ORDER BY time_updated DESC LIMIT 200")).toBe(true);
+    // A session with a question open comes first on both sides, so 200 newer ones cannot cut it.
+    expect(
+      BOTH_SESSIONS_QUERY.endsWith(") ORDER BY m_asked_at DESC, time_updated DESC LIMIT 200"),
+    ).toBe(true);
+    expect(
+      SESSIONS_QUERY.endsWith(" ORDER BY m_asked_at DESC, s.time_updated DESC LIMIT 200"),
+    ).toBe(true);
     expect(BOTH_SESSIONS_QUERY.match(/LIMIT 200/g)).toHaveLength(3);
     expect(
       BOTH_SESSIONS_QUERY.match(/WHERE v\.parent_id IS NULL AND v\.time_archived IS NULL/g),

@@ -914,6 +914,115 @@ describe("its caps", () => {
     expect(sessions[0]).toMatchObject({ id: ID, status: "unknown" });
   });
 
+  test(`a session that needed you at the last poll stays among the ${MAX_SESSIONS} shown, however many were written since`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(
+      files,
+      headerLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { mtimeMs: NOW - MINUTE },
+    );
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    expect((await adapter.poll()).sessions).toMatchObject([{ id: ID, status: "needs-you" }]);
+    clock.advance(10 * SECOND);
+    for (let n = 0; n < MAX_SESSIONS; n++) {
+      const id = sessionIdOf(n + 100);
+      plain(files, headerLine({ id }) + batch(...endedTurn(0, T)), { id, mtimeMs: NOW + n * 10 });
+    }
+    const { sessions } = await adapter.poll();
+    expect(sessions).toHaveLength(MAX_SESSIONS);
+    expect(sessions[0]).toMatchObject({ id: ID, status: "needs-you", statusSince: T + 2 });
+    // The oldest of the newer ones gives way to it.
+    expect(sessions.map((one) => one.id)).not.toContain(`deepseek-harness:${sessionIdOf(100)}`);
+  });
+
+  test(`a subagent's wait stays among the ${MAX_CHILD_LOGS} subagents' logs read, however many were written since`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(files, headerLine() + batch(...endedTurn(0, T)), { mtimeMs: NOW - 2 * MINUTE });
+    plain(
+      files,
+      childHeaderLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { id: CHILD_ID, mtimeMs: NOW - MINUTE },
+    );
+    // Another session, with subagents of its own at work.
+    const other = sessionIdOf(400);
+    plain(files, headerLine({ id: other }) + batch(...endedTurn(0, T)), {
+      id: other,
+      mtimeMs: NOW - 3 * MINUTE,
+    });
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    expect((await adapter.poll()).sessions).toMatchObject([
+      { id: ID, status: "needs-you" },
+      { id: `deepseek-harness:${other}` },
+    ]);
+    clock.advance(10 * SECOND);
+    for (let n = 0; n < MAX_CHILD_LOGS; n++) {
+      const id = sessionIdOf(n + 500);
+      plain(files, childHeaderLine(id, other) + batch(line.turnStart(0, T)), {
+        id,
+        mtimeMs: NOW + n * 10,
+      });
+    }
+    const { sessions } = await adapter.poll();
+    expect(sessions.find((one) => one.id === ID)).toMatchObject({
+      status: "needs-you",
+      statusSince: T + 2,
+    });
+  });
+
+  test(`a session's own wait puts none of its subagents' logs ahead of another session's subagent at work`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(
+      files,
+      headerLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { mtimeMs: NOW - MINUTE },
+    );
+    // Its subagents, all ended, written long before.
+    for (let n = 0; n < MAX_CHILD_LOGS; n++) {
+      const id = sessionIdOf(n + 500);
+      plain(files, childHeaderLine(id) + batch(...endedTurn(0, STARTED_AT)), {
+        id,
+        mtimeMs: NOW - 50 * MINUTE - n * 10,
+      });
+    }
+    // Another session, idle itself, whose one subagent is at work.
+    const other = sessionIdOf(400);
+    const worker = sessionIdOf(401);
+    plain(files, headerLine({ id: other }) + batch(...endedTurn(0, T)), {
+      id: other,
+      mtimeMs: NOW - 3 * MINUTE,
+    });
+    plain(files, childHeaderLine(worker, other) + batch(line.turnStart(0, T)), {
+      id: worker,
+      mtimeMs: NOW - 5 * SECOND,
+    });
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    const both = [
+      { id: ID, status: "needs-you" },
+      { id: `deepseek-harness:${other}`, status: "working" },
+    ];
+    expect((await adapter.poll()).sessions).toMatchObject(both);
+    clock.advance(10 * SECOND);
+    expect((await adapter.poll()).sessions).toMatchObject(both);
+  });
+
   test(`reads at most ${MAX_CHILD_LOGS} subagents' logs past their first line`, async () => {
     const files = memoryFiles();
     plain(files, headerLine() + batch(...endedTurn(0, T)));
@@ -959,6 +1068,20 @@ describe("ps", () => {
       options: { utc: true },
     });
   });
+
+  test.each(["MainThread", "node-MainThread"])(
+    "on Linux, a Node.js shown as %s, as from 23.8 and 25.5, keeps a session it may write from showing as finished",
+    async (name) => {
+      const files = memoryFiles();
+      plain(files, headerLine() + batch(line.turnStart(0, T)), { mtimeMs: T });
+      const ps = standInPs([psLine(100, STARTED_AT - HOUR_BEFORE, name)]);
+      const { sessions } = await deepseekHarnessAdapterFor(files, { platform: "linux", ps }).poll();
+      expect(sessions[0]?.status).toBe("working");
+      // On macOS ps shows a program's own name, so these are no Node.js there.
+      const onMac = await deepseekHarnessAdapterFor(files, { platform: "darwin", ps }).poll();
+      expect(onMac.sessions[0]?.status).toBe("finished");
+    },
+  );
 
   test("is never asked on Windows, where a session is never finished by it and the way of reading is named apart", async () => {
     const files = memoryFiles();
