@@ -1242,8 +1242,10 @@ function zshPastPart(
  * here-document inside it holds (`pastPart`); a backslash and a line break
  * are taken out together, as the shell joins the lines; a redirection and
  * its target, with its number, as in `2>&1`, a here-document's lines and a
- * comment are passed over, though a here-document begun inside a `$( )`,
- * `<( )` or backticks takes no lines past where they end; in arithmetic,
+ * comment are passed over, though a here-document's lines begin after a
+ * line break outside arithmetic and outside a `$( )`, `$[ ]`, `<( )` or
+ * backticks begun after it, and one begun inside them takes no lines past
+ * where they end; in arithmetic,
  * `(( ))`, `$(( ))` or `$[ ]`, a `<<` shifts and a `#` begins no comment,
  * and an array's subscript where a variable is set, after the shell's
  * `time` too and before any redirection, as in `A[1<<2]=7`, is part of its
@@ -1520,9 +1522,15 @@ function readAs(command: string, shell: Shell): Reading {
     close(limit + 1);
     at = limit + 1;
   };
-  /** Goes past the lines of the here-documents begun on the line that just ended, though not past where the frame ends. */
+  /**
+   * Goes past the lines of the here-documents begun in the frame on the line
+   * that just ended, though not past where the frame ends. Both shells begin
+   * those of another frame after a line break of that frame's own.
+   */
   const skipHeres = () => {
-    for (const { end, tabs, joins } of heres) {
+    const begun = heres.filter((here) => here.frame === frame);
+    heres = heres.filter((here) => here.frame !== frame);
+    for (const { end, tabs, joins } of begun) {
       let ended = false;
       while (at < frame.limit && !ended) {
         const line = lineFrom(command, at, joins);
@@ -1541,7 +1549,6 @@ function readAs(command: string, shell: Shell): Reading {
     }
     // Where a `$( )` or backticks end, here-documents begun inside take no more lines.
     at = Math.min(at, frame.limit);
-    heres = [];
   };
 
   while (at < command.length) {
@@ -1626,9 +1633,11 @@ function readAs(command: string, shell: Shell): Reading {
       if (stop > frame.limit) zshMayDiffer = true;
       at = Math.min(stop, frame.limit);
     } else if (char === "\n") {
+      // A line break in arithmetic begins no here-document's lines.
+      const lines = !inArithmetic();
       endCommand(true);
       at += 1;
-      skipHeres();
+      if (lines) skipHeres();
     } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
       endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
       at += 1;

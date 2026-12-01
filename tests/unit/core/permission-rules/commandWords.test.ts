@@ -273,6 +273,18 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a here-document's lines begin after a line break outside $( ), $[ ], backticks and arithmetic begun after it", () => {
+    for (const command of [
+      ": <<EOF; echo \"$[\n1]\"; FOO='a b' git push --force\nEOF",
+      ": <<EOF; echo $[\n1]; FOO='a b' git push --force\nEOF",
+      ": <<EOF; (( x =\n1 )); FOO='a b' git push --force\nEOF",
+      ': <<EOF; echo `:\n1`\nit\'s\nEOF\nFOO="a b" git push --force',
+      ': <<EOF; echo $(:\n1)\nit\'s\nEOF\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("in arithmetic, << shifts and # begins no comment, so neither passes over what follows", () => {
     for (const command of [
       'echo $((1<<2))\nFOO="a b" git push --force',
