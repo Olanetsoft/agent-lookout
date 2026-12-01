@@ -148,8 +148,7 @@ export function summaryMessage(facts: SummaryFacts): PhoneMessage {
 
 /**
  * The push for the sessions the hourly limit held back: "Held back by the
- * hourly limit", over "billing-webhooks finished, search-indexing ended and 3
- * more".
+ * hourly limit", over "billing-webhooks finished and search-indexing ended".
  */
 export function heldMessage(facts: HeldFacts): PhoneMessage {
   return phoneMessage("limit-summary", HELD_BACK, [heldLine(facts)]);

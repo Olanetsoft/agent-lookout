@@ -15,8 +15,10 @@ export function heldPhrase(item: Pick<OverFacts, "event" | "session">): string {
 }
 
 /**
- * Them on one line, the first few by name and the rest counted:
- * "billing-webhooks finished, search-indexing ended and 3 more".
+ * Them on one line, the first `named` by name and the rest counted:
+ * "billing-webhooks finished and search-indexing ended", and with seven,
+ * "billing-webhooks finished, search-indexing ended, checkout-flow failed,
+ * docs-site finished and 3 more".
  */
 export function heldLine(facts: Pick<HeldFacts, "items" | "more">, named = 4): string {
   const shown = facts.items.slice(0, named).map(heldPhrase);
