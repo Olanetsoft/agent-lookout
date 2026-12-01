@@ -447,8 +447,9 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
  *   which is git init by its older name, name a folder that git copies into
  *   the new repository, its hooks and settings with it, and those hooks run
  *   during the clone and at each git command there after.
- * - `git filter-branch`'s `--setup` and its seven filters are shell code it
- *   runs once before it begins, and for each commit or tag.
+ * - `git filter-branch`'s `--setup` and its seven filters that take a command
+ *   are shell code it runs once before it begins, and for each commit or tag.
+ *   Its eighth, `--subdirectory-filter`, names a folder.
  * - `git daemon --access-hook` is run before each request it serves.
  * - `git instaweb --httpd` is the web server it starts, `--browser` the
  *   browser it opens the page in, and `--module-path` the folder from which
