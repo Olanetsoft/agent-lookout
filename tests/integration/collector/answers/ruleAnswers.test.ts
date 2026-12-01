@@ -226,6 +226,7 @@ test("an allow rule answers allow through the plugin's hook, with no prompt, and
   const settings = await server.settings();
   expect(settings.ruleAnswers).toEqual([
     {
+      id: events.find((event) => event.kind === "answered")?.id,
       at: expect.any(Number),
       sessionId: SESSION_ID,
       sessionName: "checkout-flow",

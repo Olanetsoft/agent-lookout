@@ -517,6 +517,8 @@ export const PERMISSION_RULES_ACTION = "permission-rules";
  * no command and no input.
  */
 export interface RuleAnswer {
+  /** The id of its `answered` event in the Events log, which no other answer has. */
+  id: string;
   at: number;
   sessionId: string;
   /** The session's name, as it was listed then. */

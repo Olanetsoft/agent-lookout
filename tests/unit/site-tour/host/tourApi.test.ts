@@ -108,6 +108,8 @@ test("Allow answers the wait from the dashboard: it goes back to work, and the l
   expect(session).toMatchObject({ status: "working", statusSince: now });
   expect(session.ask).toBeUndefined();
   expect(store.getState().events[1]).toMatchObject({
+    // In the form the collector gives an answer's id.
+    id: `${WAITING_SESSION}@${now}:answered:1`,
     kind: "answered",
     decision: "allow",
     at: now,

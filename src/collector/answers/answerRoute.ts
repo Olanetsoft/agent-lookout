@@ -18,6 +18,7 @@ import type { EventStore } from "../eventStore.ts";
 import { actionRefusalFor, readRequestBody, refusal, type ApiAnswer } from "../handler.ts";
 import type { Poller } from "../poller.ts";
 import type { AnswerOutcome, HeldAsks } from "./heldAsks.ts";
+import { newAnswerId } from "./ruleAnswers.ts";
 
 /** The most a request's body may hold. Two ids and a word are far shorter. */
 export const MAX_ANSWER_BODY_BYTES = 1024;
@@ -77,7 +78,7 @@ export function answeredEvent(
   at: number,
 ): SessionEvent {
   return {
-    id: `${session.id}@${at}:answered`,
+    id: newAnswerId(session.id, at),
     at,
     sessionId: session.id,
     sessionName: session.name,

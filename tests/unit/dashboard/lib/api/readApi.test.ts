@@ -1390,6 +1390,7 @@ describe("the permission rules and what they answered, with the settings", () =>
   const SETTINGS = { timeRules: DEFAULT_TIME_RULES, file: "~/.agent-lookout/settings.json" };
   const RULE = { id: "a1b2c3d4e5f6", decision: "allow", tool: "Bash", command: "npm test:*" };
   const ANSWER = {
+    id: "claude-code:00000000-0000-4000-8000-000000000001@1700000000000:answered:1",
     at: 1_700_000_000_000,
     sessionId: "claude-code:00000000-0000-4000-8000-000000000001",
     sessionName: "demo-project",
@@ -1435,10 +1436,13 @@ describe("the permission rules and what they answered, with the settings", () =>
         { ...ANSWER, decision: "maybe" },
         { ...ANSWER, rule: { decision: "allow", tool: "*" } },
         { ...ANSWER, at: "soon" },
-        { ...ANSWER, command: "npm test" },
+        { ...ANSWER, id: undefined },
+        { ...ANSWER, id: `${ANSWER.id.slice(0, -1)}2`, command: "npm test" },
+        // Two rows of one id would be drawn as one, and leave stale rows behind.
+        { ...ANSWER, tool: "Read" },
       ],
     });
-    expect(read?.ruleAnswers).toEqual([ANSWER, ANSWER]);
+    expect(read?.ruleAnswers).toEqual([ANSWER, { ...ANSWER, id: `${ANSWER.id.slice(0, -1)}2` }]);
     expect(JSON.stringify(read?.ruleAnswers)).not.toContain('"command":"npm test"');
   });
 });

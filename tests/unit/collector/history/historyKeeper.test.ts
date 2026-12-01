@@ -694,6 +694,42 @@ describe("reading back", () => {
     expect(events).toEqual([event(T0 - 4_000)]);
   });
 
+  test("two answers an earlier version gave one id, in one millisecond, both come back, and an answer written twice comes back once", async () => {
+    const { fs, keeper } = setUp();
+    const answer = (tool: string): SessionEvent => ({
+      id: `claude-code:demo@${T0 - 4_000}:answered`,
+      at: T0 - 4_000,
+      sessionId: "claude-code:demo",
+      sessionName: "demo-project",
+      kind: "answered",
+      from: "needs-you",
+      severity: "advisory",
+      by: "agent-lookout",
+      decision: "allow",
+      tool,
+      rule: { tool },
+    });
+    const read = answer("Read");
+    const fetch = answer("WebFetch");
+    // One written as this version writes them, in the same millisecond.
+    const counted = { ...answer("Grep"), id: `${read.id}:7` };
+    fs.folders.add(DIR);
+    fs.put(
+      file("v1-2026-10-06.jsonl"),
+      lines(
+        { kind: "event", event: read },
+        { kind: "event", event: fetch },
+        { kind: "event", event: counted },
+        // Each written again, as after a stop during a write.
+        { kind: "event", event: read },
+        { kind: "event", event: fetch },
+        { kind: "event", event: counted },
+      ),
+    );
+    const { events } = await keeper.restore(LIMITS);
+    expect(events).toEqual([read, { ...fetch, id: `${read.id}:2` }, counted]);
+  });
+
   test("a Hermes Agent run's title an earlier version kept is in nothing that comes back, and the file is left as it was", async () => {
     const { fs, keeper } = setUp();
     const prompt = "Read my inbox and say what matters";

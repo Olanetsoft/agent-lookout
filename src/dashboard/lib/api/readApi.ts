@@ -948,10 +948,7 @@ export function readSettings(data: unknown): SettingsResponse | null {
     permissionRulesProblem: permissions.ok
       ? text(data.permissionRulesProblem)
       : "The permission rules Agent Lookout sent could not be read.",
-    ruleAnswers: answers
-      .slice(0, MAX_RULE_ANSWERS)
-      .map(readRuleAnswer)
-      .filter((answer): answer is RuleAnswer => answer !== null),
+    ruleAnswers: readList(answers.slice(0, MAX_RULE_ANSWERS), readRuleAnswer),
     ruleAnswersSince: number(data.ruleAnswersSince),
   };
 }
@@ -959,13 +956,15 @@ export function readSettings(data: unknown): SettingsResponse | null {
 /** One request a rule answered, or null when it cannot be read whole. */
 export function readRuleAnswer(value: unknown): RuleAnswer | null {
   if (!isRecord(value)) return null;
+  const id = text(value.id);
   const at = number(value.at);
   const sessionId = text(value.sessionId);
   const tool = nameText(value.tool);
   const decision = oneOf(ANSWER_DECISIONS, value.decision);
   const rule = ruleWordsIn(value.rule);
-  if (at === null || !sessionId || !tool || !decision || !rule.ok) return null;
+  if (!id || at === null || !sessionId || !tool || !decision || !rule.ok) return null;
   return {
+    id,
     at,
     sessionId,
     sessionName: text(value.sessionName) ?? sessionId,

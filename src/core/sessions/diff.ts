@@ -15,6 +15,15 @@ function eventId(sessionId: string, at: number, kind: EventKind): string {
 }
 
 /**
+ * The id of an `answered` event: the session, the time and a count. A rule
+ * can answer two parallel requests of one session in the same millisecond,
+ * so the count tells their events apart.
+ */
+export function answeredEventId(sessionId: string, at: number, count: number): string {
+  return `${eventId(sessionId, at, "answered")}:${count}`;
+}
+
+/**
  * Compares two polls of the same source and describes what changed.
  *
  * - A session in `next` that was not in `previous` has appeared.
