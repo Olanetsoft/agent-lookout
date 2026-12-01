@@ -7,7 +7,7 @@ import {
   unseenMachines,
   unseenNote,
   unseenSentence,
-} from "@core/sessions/unseenMachines";
+} from "@core/remotes/unseenMachines";
 
 const NOW = 1_700_000_000_000;
 

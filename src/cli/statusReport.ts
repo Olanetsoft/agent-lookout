@@ -23,7 +23,7 @@ import {
   stillConnecting,
   unseenMachines,
   unseenNote,
-} from "../core/sessions/unseenMachines.ts";
+} from "../core/remotes/unseenMachines.ts";
 import { sessionTitle, waitingLabel } from "../core/notices/waiting.ts";
 import { REORDERING_MARKS } from "../core/text.ts";
 import { needsYou } from "../core/waits/answeredWaits.ts";

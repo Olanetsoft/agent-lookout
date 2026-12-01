@@ -1,4 +1,4 @@
-import { isRemoteSource, type SourceHealth } from "./session.ts";
+import { isRemoteSource, type SourceHealth } from "../sessions/session.ts";
 
 // What is said while another machine's sessions are not known: by the
 // dashboard's hero and Sessions card, `agent-lookout status`, the MCP

@@ -34,7 +34,7 @@ import {
   nothingNeedsYou,
   unseenMachines,
   unseenSentence,
-} from "../../core/sessions/unseenMachines.ts";
+} from "../../core/remotes/unseenMachines.ts";
 import { sessionTitle } from "../../core/notices/waiting.ts";
 import { REORDERING_MARKS } from "../../core/text.ts";
 import { needsYou } from "../../core/waits/answeredWaits.ts";

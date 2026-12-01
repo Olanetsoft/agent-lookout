@@ -8,7 +8,7 @@ import {
   type SessionEvent,
   type SourceHealth,
 } from "@core/sessions/session";
-import { nothingNeedsYou, unseenMachines, unseenSentence } from "@core/sessions/unseenMachines";
+import { nothingNeedsYou, unseenMachines, unseenSentence } from "@core/remotes/unseenMachines";
 import { waitingLabel } from "@core/notices/waiting";
 import { CountsRow, NOT_KNOWN } from "@dashboard/components/hero/CountsRow";
 import { WaitedOnYou } from "@dashboard/components/hero/WaitedOnYou";

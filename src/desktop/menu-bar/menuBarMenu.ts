@@ -37,7 +37,7 @@ import {
   type SourceHealth,
 } from "../../core/sessions/session.ts";
 import { sortSessions } from "../../core/sessions/sorting.ts";
-import { nothingNeedsYou, unseenMachines, unseenNote } from "../../core/sessions/unseenMachines.ts";
+import { nothingNeedsYou, unseenMachines, unseenNote } from "../../core/remotes/unseenMachines.ts";
 import { MAX_NOTICE_TEXT_LENGTH, oneLine } from "../../core/text.ts";
 import { needsYou } from "../../core/waits/answeredWaits.ts";
 import { DECISION_LABEL, menuOffer, menuText, type MenuOffer } from "../answers/answerOffer.ts";
