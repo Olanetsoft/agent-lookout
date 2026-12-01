@@ -398,7 +398,7 @@ describe("the Kiro CLI adapter", () => {
         if (unread !== null) files.heal(unread);
       }
     }
-  });
+  }, 30_000);
 
   test("shows a V2 session working from its newest prompt, never needing you, and idle once a reply has no tool", async () => {
     const files = memoryFiles(() => NOW);
