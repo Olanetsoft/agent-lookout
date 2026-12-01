@@ -1157,6 +1157,9 @@ interface ZshPart extends ZshKind {
 /** What ends a word, for a `case` or an `esac` in a `$( )`. */
 const WORD_END = /[\s;&|()<>]/u;
 
+/** What comes before a `#` that begins a comment inside a `$( )`, as zsh reads it (`zshPastPart`). */
+const BEFORE_A_ZSH_COMMENT = /[ \t\n;&|]/;
+
 /**
  * The here-document whose `<<` is just before `at` in a `$( )` that zsh
  * reads, with the word it ends at, its quotes and backslashes taken out,
@@ -1227,8 +1230,8 @@ function caseAt(command: string, at: number, part: ZshPart): number {
  * `$'` are plain characters, and in arithmetic a double quote too. A `${ }`
  * holds its own `)`, and elsewhere a `{` in it opens a pair of braces that
  * its next `}` ends, as in `${B:-{}x}`. A `$( )` is passed over whole, with
- * its quotes, its parentheses, the patterns of a `case` in it, its comments,
- * which a `#` at the start of a word begins, and its here-documents' lines.
+ * its quotes, its parentheses, the arithmetic and the patterns of a `case`
+ * in it, its comments and its here-documents' lines.
  */
 function zshPastPart(
   command: string,
@@ -1251,9 +1254,15 @@ function zshPastPart(
     else at = to;
     return true;
   };
-  /** Whether a `#` at `hash` begins a word of `part`, where zsh reads it as a comment. */
-  const startsWord = (hash: number, part: ZshPart) =>
-    hash === part.from || WORD_END.test(command[hash - 1] as string);
+  /**
+   * Whether a `#` at `hash` in a `$( )` begins a comment: at the start of its
+   * text, or after a space, a tab, a line break, `;`, `&` or `|`. One after a
+   * `(` is read as no comment: zsh reads it as one after a `(` that begins a
+   * subshell, but not in a word, as in `echo (#i)x`.
+   */
+  const beginsComment = (hash: number, part: ZshPart) =>
+    (hash === part.from && command[hash - 2] === "$") ||
+    BEFORE_A_ZSH_COMMENT.test(command[hash - 1] as string);
   let going = enter(first);
   while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as ZshPart;
@@ -1266,7 +1275,7 @@ function zshPastPart(
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
-    else if (part.end === ")" && !part.math && char === "#" && startsWord(at - 1, part)) {
+    else if (part.end === ")" && !part.math && char === "#" && beginsComment(at - 1, part)) {
       const lineEnd = command.indexOf("\n", at);
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
     } else if (part.end === ")" && !part.math && char === "<" && next === "<") {
@@ -1304,6 +1313,11 @@ function zshPastPart(
       if (!part.math) going = enter(zshPart('"', true));
     } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
       at = pastSingleQuote(command, at, char === "$", limit);
+    } else if (part.end === ")" && !part.math && char === "(" && next === "(") {
+      // `((` is arithmetic where `))` ends it, and two subshells where none does.
+      const end = zshPastPart(command, at + 1, zshPart(")", true, true), limit, ends);
+      if (end !== -1 && end < limit && command[end] === ")") at = end + 1;
+      else going = enter(part);
     } else if (
       char === opening(part.end) ||
       (char === "{" && part.end === "}" && !part.plainQuotes)

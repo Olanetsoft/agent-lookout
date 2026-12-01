@@ -501,6 +501,15 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
+    // In arithmetic there, and in a word after (, a # begins no comment.
+    for (const command of [
+      "echo \"${B:-it's $( (( # 1 )) )}\"; FOO='a b' git push --force",
+      "echo \"${B:-it's $( ((1 # 2)) )}\"; FOO='a b' git push --force",
+      "echo \"${B:-it's $( ((x)) && echo (# ) )}\"; FOO='a b' git push --force",
+      "\"${B:-$'case x in x) \\`$;; esac]]'; $($(: <<E\n\\'\n$'\nE\n)(( # )))}\"\\); FOO='a b' git push --force",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
   });
 
   test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
