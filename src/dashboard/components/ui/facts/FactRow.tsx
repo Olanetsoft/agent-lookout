@@ -31,11 +31,11 @@ export function FactRow({ label, children, mono = false, note }: FactRowProps) {
       data-slot='fact-row'
       className={cn(
         "items-baseline border-b border-hairline py-2.5 last:border-b-0",
-        // With a note the pair keeps its two sides, and the note takes a line
-        // of its own under both. A literal string that does not fit on one line
-        // beside its label takes a line of its own under it, across the whole
-        // row, so on a phone its words have room to stay whole.
-        note === undefined
+        // A literal string that does not fit on one line beside its label
+        // takes a line of its own under it, across the whole row, so on a
+        // phone its words have room to stay whole. Any other value stays
+        // beside its label. A note takes a line of its own under both.
+        note === undefined || mono
           ? cn("flex justify-between gap-x-6", mono && "flex-wrap gap-y-1")
           : "grid grid-cols-[auto_minmax(0,1fr)] gap-x-6",
       )}
@@ -51,7 +51,14 @@ export function FactRow({ label, children, mono = false, note }: FactRowProps) {
         {mono && typeof children === "string" ? <Literal>{children}</Literal> : children}
       </dd>
       {note !== undefined && (
-        <dd data-part='note' className='col-span-2 mt-1 text-caption text-ink-secondary'>
+        <dd
+          data-part='note'
+          className={cn(
+            "text-caption text-ink-secondary",
+            // In the wrapping row the gap between its lines puts it 4px down.
+            mono ? "basis-full" : "col-span-2 mt-1",
+          )}
+        >
           {note}
         </dd>
       )}

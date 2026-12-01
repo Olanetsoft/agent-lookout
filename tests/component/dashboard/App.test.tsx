@@ -1210,6 +1210,51 @@ test.each([1280, 375])(
   },
 );
 
+test("at 320 pixels with text at 200%, This copy's version goes under its label, inside the card, with the line to reload under it", async () => {
+  await page.viewport(320, 900);
+  document.documentElement.style.fontSize = "200%";
+  onTestFinished(() => {
+    document.documentElement.style.removeProperty("font-size");
+  });
+  setApiHost(async (path, init) => {
+    if (path === "/api/health" && init?.keepalive !== true) {
+      return new Response(JSON.stringify({ ok: true, version: "0.2.33" }));
+    }
+    return path === "/api/waits"
+      ? new Response(JSON.stringify(quietWaits(Date.now())))
+      : new Response("{}");
+  });
+  atView("settings");
+  await render(<App store={fixedStore(liveState())} />);
+  const row = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="fact-row"]')].find(
+      (each) => each.querySelector("dt")?.textContent === "Version",
+    );
+  await vi.waitFor(() => expect(row()?.querySelector('[data-part="note"]')).not.toBeNull());
+  await document.fonts.ready;
+
+  const list = row()!.closest<HTMLElement>('[data-slot="fact-list"]')!;
+  const [label, value, note] = [...row()!.children].map((part) => part.getBoundingClientRect());
+  // The right edge of the card's text, inside its padding.
+  const inside =
+    list.getBoundingClientRect().right - parseFloat(getComputedStyle(list).paddingRight);
+  // The words themselves, which can run past the box they are in.
+  const words = document.createRange();
+  words.selectNodeContents(row()!.children[1]!);
+  const version = words.getBoundingClientRect();
+
+  expect(row()!.children[1]!.textContent).toBe("v0.2.33");
+  expect(version.width).toBeGreaterThan(0);
+  expect(version.left).toBeGreaterThanOrEqual(list.getBoundingClientRect().left);
+  expect(version.right).toBeLessThanOrEqual(inside + 0.5);
+  // Under its label, at the right, and the line to reload under both.
+  expect(value!.top).toBeGreaterThanOrEqual(label!.bottom);
+  expect(value!.right).toBeCloseTo(inside, 0);
+  expect(note!.top).toBeGreaterThanOrEqual(value!.bottom);
+  expect(note!.right).toBeLessThanOrEqual(inside + 0.5);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
 test.each([1180, 1000, 760, 620, 375])(
   "at %i pixels wide in the Mac app's window, the window's buttons sit on the rail's top cell, the chrome moves the window, and nothing runs off the side",
   async (width) => {

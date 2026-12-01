@@ -87,3 +87,32 @@ test("a literal string that does not fit beside its label takes a line of its ow
     "/tmp/example-home/sessions",
   );
 });
+
+test("with a note, a literal string that does not fit beside its label still takes a line of its own under it, and the note goes under that", async () => {
+  const note = "This page is from v0.2.32, not the version running. Reload it.";
+  const screen = await render(
+    <div style={{ width: 100 }}>
+      <FactList>
+        <FactRow label='Version' mono note={note}>
+          v0.2.33
+        </FactRow>
+      </FactList>
+    </div>,
+  );
+  await document.fonts.ready;
+  const row = screen.container.querySelector('[data-slot="fact-row"]') as HTMLElement;
+  const [label, value, said] = [...row.children].map((part) => part.getBoundingClientRect());
+  const words = document.createRange();
+  words.selectNodeContents(row.children[1] as HTMLElement);
+  const box = row.getBoundingClientRect();
+
+  // Under the label, 4px down, at the right, and whole inside the row.
+  expect(value?.top).toBe((label as DOMRect).bottom + 4);
+  expect(value?.right).toBe(box.right);
+  expect(words.getBoundingClientRect().right).toBeLessThanOrEqual(box.right);
+  // The note 4px under it, at the row's left, across its whole width.
+  expect(said?.top).toBe((value as DOMRect).bottom + 4);
+  expect(said?.left).toBe(box.left);
+  expect(said?.width).toBe(box.width);
+  expect(row.children[2]?.textContent).toBe(note);
+});
