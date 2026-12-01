@@ -21,7 +21,9 @@ import {
   createDshProcessAsker,
   DESKTOP_PROGRAMS,
   DSH_NAMES,
+  dshNamesFor,
   NODE_PROGRAMS,
+  NODE_THREAD_NAMES,
   PROMPT_PROCESS_CHECK_MS,
   type DshProcessReader,
 } from "@collector/adapters/deepseek-harness/processes";
@@ -284,6 +286,43 @@ describe("the names a table is read for", () => {
     expect(dshInTable(lines.join("\n"), OWN_PID)).toEqual(
       dshInTable(lines.join("\n"), OWN_PID, DSH_NAMES),
     );
+  });
+
+  test("on Linux, take Node.js by the names procps shows once it names its main thread, as from 23.8 and 25", async () => {
+    expect(NODE_THREAD_NAMES).toEqual(new Set(["MainThread", "node-MainThread"]));
+    expect(dshNamesFor("linux")).toEqual({
+      backing: DESKTOP_PROGRAMS,
+      maybe: new Set(["node", "nodejs", "MainThread", "node-MainThread"]),
+    });
+    for (const platform of ["darwin", "win32"] as const) {
+      expect(dshNamesFor(platform)).toBe(DSH_NAMES);
+    }
+    // As procps prints the table: the pid padded to the widest, and the name cut to 15 characters.
+    const started = NOW - 30 * MINUTE;
+    const procps = [
+      psLine(OWN_PID, NOW - 10 * MINUTE, "MainThread"),
+      psLine(11, started, "MainThread"),
+      psLine(12, started, "node-MainThread"),
+      psLine(13, started, "node"),
+      psLine(14, started, "node-MainThrea"),
+      psLine(15, started, "bash"),
+    ];
+    const ps = standInPs(procps);
+    ps.own(false);
+    const onLinux = await createDshProcessReader({
+      platform: "linux",
+      run: ps.run,
+      ownPid: OWN_PID,
+    }).read();
+    const one = { start: Math.floor(started / 1000) * 1000, desktop: false };
+    expect(onLinux).toEqual({ ok: true, ownListed: true, programs: [one, one, one] });
+    // macOS's ps shows a program's own name, so there only node counts.
+    const onMac = await createDshProcessReader({
+      platform: "darwin",
+      run: ps.run,
+      ownPid: OWN_PID,
+    }).read();
+    expect(onMac).toEqual({ ok: true, ownListed: true, programs: [one] });
   });
 
   test("can be another agent's, backing and maybe alike", async () => {

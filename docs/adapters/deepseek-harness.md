@@ -206,7 +206,7 @@ DeepSeek Harness's only marker of a live session is a lock on `session.lock` (`p
 
 On macOS a start stays as it was taken, so once a poll's time is more than a minute behind the latest one seen, a last write stamped between the time the clock was set back to and that latest time is not finished by `ps` while a `node` or DeepSeek Harness program runs. The time the clock was set back to is taken as that poll's time less the time since the poll before, which is read on a clock that stops while the Mac sleeps.
 
-`ps -A -o pid=,lstart=,comm=` is run in UTC, at most every 10 seconds, and sooner, though not within 2 seconds of the last run, when a session is written after `ps` showed no `node` or DeepSeek Harness program, or up to 2 seconds before, only while a session's status can change with it. A clock set back counts as time enough. The command is a Node.js script that names no title, so it shows as `node` (`apps/cli/src/bin.ts`). The desktop app and the host it starts from the same program show as `DeepSeek Harness` (`apps/desktop/scripts/electron-builder-config.mjs:119`; `apps/desktop/src/main.ts:210`; `apps/desktop/src/host-process.ts:211-224`). On Linux its program is named from its package, `@deepseek-aidsh-desktop`, which Linux cuts to `@deepseek-aidsh`; that was worked out from electron-builder's rules, not seen. A program of these names, or `nodejs`, counts, the part after the last `/` compared. A helper process of the app does not. Agent Lookout's own process is left out, and nothing else: the `node` that started it, as `npx` does, may be DeepSeek Harness's.
+`ps -A -o pid=,lstart=,comm=` is run in UTC, at most every 10 seconds, and sooner, though not within 2 seconds of the last run, when a session is written after `ps` showed no `node` or DeepSeek Harness program, or up to 2 seconds before, only while a session's status can change with it. A clock set back counts as time enough. The command is a Node.js script that names no title, so it shows as `node` (`apps/cli/src/bin.ts`). On Linux `ps` shows a process by its main thread's name, which Node.js sets to `MainThread` from 23.8 and to `node-MainThread` from 25, so those names count there too. The desktop app and the host it starts from the same program show as `DeepSeek Harness` (`apps/desktop/scripts/electron-builder-config.mjs:119`; `apps/desktop/src/main.ts:210`; `apps/desktop/src/host-process.ts:211-224`). On Linux its program is named from its package, `@deepseek-aidsh-desktop`, which Linux cuts to `@deepseek-aidsh`; that was worked out from electron-builder's rules, not seen. A program of these names, or `nodejs`, counts, the part after the last `/` compared. A helper process of the app does not. Agent Lookout's own process is left out, and nothing else: the `node` that started it, as `npx` does, may be DeepSeek Harness's.
 
 Of each line only whether it is Agent Lookout's own and, for one of those names, when it started and whether it is the desktop app's, is kept. When `ps` fails, or its table does not list Agent Lookout's own process, it cannot say, and only the computer's start finishes a session. That way of reading is named `files-without-processes`, and so is a poll that does not ask `ps` after such an answer, until `ps` is asked again and can say. The usual one is named `files`.
 
@@ -237,7 +237,7 @@ The desktop app's names there are worked out, not seen. procps works a process's
 ## Known gaps
 
 - A session reopened that wrote nothing since its last turn shows as finished once no program that started before that write runs.
-- A `node` that started before a session's last write, and still runs, keeps that session from showing as finished, whatever it is.
+- A `node`, or on Linux a `MainThread` or `node-MainThread`, that started before a session's last write, and still runs, keeps that session from showing as finished, whatever it is.
 - A real wait in the command or the web page longer than 30 minutes, with no desktop app, turns unknown.
 - A subagent whose log is too long, cannot be followed, or fails to be read past its first line leaves its session unknown, not idle, while a program that could write that log may run. A turn under way, of the session's own or another subagent's, still shows as working, though that subagent may wait for an approval.
 - A session whose log, or a subagent's, is stamped more than a minute ahead of the clock, or more than 2 seconds before that log's session began, is not finished by `ps` or the computer's start, and shows no last write, until that log is written again or the clock catches up.
@@ -256,7 +256,7 @@ The desktop app's names there are worked out, not seen. procps works a process's
 Everything here is read from the source, so each of these is for a person with DeepSeek Harness installed to check:
 
 1. The key order of lines migrated from format 3. A difference shows as unknown.
-2. The process names of the desktop app on Linux, and that the command shows as `node` everywhere, under `npx` too.
+2. The process names of the desktop app on Linux.
 3. How often a streaming reply writes, and how soon an answer given in ACP is written.
 4. That a window of 8 MiB covers every frame DeepSeek Harness writes.
 5. The ID of a session made in the web page, which, when it is not `session-<uuid>`, is hashed.

@@ -20,8 +20,10 @@ import type { RunPs } from "../antigravity/cli/agyProcesses.ts";
  * started after it.
  *
  * Its command `dsh` is a Node.js script that names no title, so `ps` shows
- * it as `node` (apps/cli/src/bin.ts). Its desktop app, and the host that app
- * starts from the same program, show as `DeepSeek Harness`
+ * it as `node` (apps/cli/src/bin.ts). On Linux `ps` shows a process by its
+ * main thread's name, which Node.js sets to `MainThread` from 23.8 and to
+ * `node-MainThread` from 25, so those count there too. Its desktop app, and
+ * the host that app starts from the same program, show as `DeepSeek Harness`
  * (apps/desktop/scripts/electron-builder-config.mjs:119, apps/desktop/src/
  * main.ts:210, host-process.ts:211-224). On Linux the desktop app's program
  * is named from its package, `@deepseek-aidsh-desktop`, which Linux cuts to
@@ -54,6 +56,8 @@ export const DSH_TABLE_ARGS = ["-A", "-o", "pid=,lstart=,comm="] as const;
 
 /** The names of the programs that could write a session: its command's and its desktop app's. */
 export const NODE_PROGRAMS: ReadonlySet<string> = new Set(["node", "nodejs"]);
+/** On Linux, the names `ps` shows Node.js by once it names its main thread: from 23.8, and from 25. */
+export const NODE_THREAD_NAMES: ReadonlySet<string> = new Set(["MainThread", "node-MainThread"]);
 export const DESKTOP_PROGRAMS: ReadonlySet<string> = new Set([
   "DeepSeek Harness",
   "@deepseek-aidsh-desktop",
@@ -82,6 +86,12 @@ export function backs(name: string, names: DshNames): boolean {
 
 /** DeepSeek Harness's names, which a table is read for when no others are given. */
 export const DSH_NAMES: DshNames = { backing: DESKTOP_PROGRAMS, maybe: NODE_PROGRAMS };
+
+/** DeepSeek Harness's names on a system: on Linux, Node.js's main thread's names too. */
+export function dshNamesFor(platform: NodeJS.Platform): DshNames {
+  if (platform !== "linux") return DSH_NAMES;
+  return { backing: DESKTOP_PROGRAMS, maybe: new Set([...NODE_PROGRAMS, ...NODE_THREAD_NAMES]) };
+}
 
 /** A line of the table: pid, `lstart` (five words) and the program, which can hold spaces. */
 const TABLE_LINE =
@@ -135,11 +145,11 @@ export function createDshProcessReader(options: {
   platform: NodeJS.Platform;
   run: RunPs;
   ownPid: number;
-  /** The names looked for. Defaults to DeepSeek Harness's. */
+  /** The names looked for. Defaults to DeepSeek Harness's on this platform. */
   names?: DshNames;
 }): DshProcessReader {
   const { platform, run, ownPid } = options;
-  const names = options.names ?? DSH_NAMES;
+  const names = options.names ?? dshNamesFor(platform);
   return {
     async read() {
       if (platform !== "darwin" && platform !== "linux") return { ok: false };

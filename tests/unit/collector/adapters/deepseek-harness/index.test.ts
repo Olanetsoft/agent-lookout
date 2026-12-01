@@ -1027,6 +1027,20 @@ describe("ps", () => {
     });
   });
 
+  test.each(["MainThread", "node-MainThread"])(
+    "on Linux, a Node.js shown as %s, as from 23.8 and 25, keeps a session it may write from showing as finished",
+    async (name) => {
+      const files = memoryFiles();
+      plain(files, headerLine() + batch(line.turnStart(0, T)), { mtimeMs: T });
+      const ps = standInPs([psLine(100, STARTED_AT - HOUR_BEFORE, name)]);
+      const { sessions } = await deepseekHarnessAdapterFor(files, { platform: "linux", ps }).poll();
+      expect(sessions[0]?.status).toBe("working");
+      // On macOS ps shows a program's own name, so these are no Node.js there.
+      const onMac = await deepseekHarnessAdapterFor(files, { platform: "darwin", ps }).poll();
+      expect(onMac.sessions[0]?.status).toBe("finished");
+    },
+  );
+
   test("is never asked on Windows, where a session is never finished by it and the way of reading is named apart", async () => {
     const files = memoryFiles();
     plain(files, headerLine() + batch(line.turnStart(0, T)), { mtimeMs: T });
