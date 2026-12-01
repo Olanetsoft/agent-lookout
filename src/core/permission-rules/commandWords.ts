@@ -1069,19 +1069,24 @@ function zshPastPart(command: string, from: number, first: ZshPart): number {
  * The words of every command in the line, read a second time, as the shell
  * reads it, for a deny or an ask rule, which matches a command of either
  * reading: a quoted word is one word whatever it holds, `fix(parser): x` or
- * `a & b`; `$( )`, `${ }` and backticks are part of the word they are in,
- * inside double quotes too, and the commands inside them are read as well;
- * a backslash and a line break are taken out together, as the shell joins
- * the lines; a redirection and its target, with its number, as in `2>&1`, a
- * here-document's lines and a comment are passed over, but in arithmetic,
- * `(( ))` or `$(( ))`, a `<<` shifts and a `#` begins no comment; a `${ }`
- * ends at the `}` bash ends it at, past a quoted one (`pastPart`), and a
- * line with one is read again as zsh reads it, the commands of both kept
- * (`zshPastPart`); an unclosed quote runs to the end; and the variables set
- * before a command, `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that
- * begins a clause and a group's braces are passed over. A word with a space
- * in it, after a program that runs another, as in `bash -c '…'`, is read as
- * a line of its own too, with the substitutions in it already read left out
+ * `a & b`; `$( )`, `$[ ]`, `${ }` and backticks are part of the word they
+ * are in, inside double quotes too, and the commands inside them, but not
+ * those inside a `${ }`, are read as well; a backslash and a line break are
+ * taken out together, as the shell joins the lines; a redirection and its
+ * target, with its number, as in `2>&1`, a here-document's lines and a
+ * comment are passed over, though a here-document begun inside a `$( )`,
+ * `<( )` or backticks that end on its line takes no lines; in arithmetic,
+ * `(( ))`, `$(( ))` or `$[ ]`, a `<<` shifts and a `#` begins no comment,
+ * and an array's subscript where a variable is set, as in `A[1<<2]=7`, is
+ * part of its word up to its `]`; a `${ }` ends at the `}` bash ends it at,
+ * past a quoted one (`pastPart`); an unclosed quote runs to the end; and
+ * the variables set before a command, `FOO="a b"`, `PATH+=…` and `A[1]=…`,
+ * a `!`, a word that begins a clause and a group's braces are passed over.
+ * A line with a `${ }`, arithmetic or a subscript, which zsh may read
+ * otherwise than bash, is read again as zsh reads it, and the commands of
+ * both readings are kept (`zshPastPart`). A word with a space in it, after
+ * a program that runs another, as in `bash -c '…'`, is read as a line of
+ * its own too, with the substitutions in it already read left out
  * (`READ_ALREADY`), up to `MOST_READINGS_INSIDE` such words one inside
  * another.
  */
