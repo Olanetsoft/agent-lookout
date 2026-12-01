@@ -331,9 +331,11 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
  * found with one dash or two, and with or without `=` and a value. git's and
  * go's are compared in their own capitals: git's `-C`, which names a folder,
  * is not its `-c`. npm's are compared as npm hands them on (`npmName`).
- * npm's are read past the `--` after which it hands the words to a script:
- * npm hands its options on to every program a script runs, the editor as
- * `EDITOR`, and an npm that a script runs again reads them there.
+ * npm's are read past the `--` after which it hands the words to a script, as
+ * both reach an npm that the script runs again: before the `--`, npm hands its
+ * options on to every program a script runs, as `npm_config_` variables and
+ * the editor as `EDITOR` too, and after it, npm adds the words to the
+ * script's command.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
   git: [
@@ -366,10 +368,18 @@ const NPM_END = /^-{2,}$/;
 
 /**
  * The `no-` npm takes before an option's name, any number of times and in
- * any capitals, and after which it still takes the option's value:
+ * any capitals, and after which it still takes the value of most of them:
  * `npm test --no-script-shell=./x` runs `./x`.
  */
 const NPM_NO = /^(?:no-)+/i;
+
+/**
+ * The npm options that `no-` turns off, as their type takes only text: npm
+ * reads `--no-editor` and `--no-call` as no editor and no call, and leaves a
+ * value after `=` as a word of its own. So `npm run amend -- --no-edit` hands
+ * git its own option, and an npm that the script runs reads it the same way.
+ */
+const NPM_OFF_AFTER_NO: readonly string[] = ["call", "editor"];
 
 /**
  * An npm option's name as npm hands it on to every program a script runs, as
@@ -529,10 +539,11 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
 
 /**
  * Whether a command's words hold an option through which its program runs
- * another, whole or shortened as the program takes it, for npm after any
- * `no-` too (`NPM_NO`) and, for one only npm reads, before the `--` that ends
- * its options (`NPM_OPTIONS_OF_ITS_OWN`), but never that `--`, whose name is
- * empty; for git send-email, as Perl reads its options
+ * another, whole or shortened as the program takes it, for npm as it hands
+ * the name on (`npmName`), after any `no-` too (`NPM_NO`) but for the options
+ * `no-` turns off (`NPM_OFF_AFTER_NO`), and, for one only npm reads, before
+ * the `--` that ends its options (`NPM_OPTIONS_OF_ITS_OWN`), but never that
+ * `--`, whose name is empty; for git send-email, as Perl reads its options
  * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
  * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
  * capitals, and in a program named for it, such as `git-clone`, which
@@ -570,13 +581,21 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
     if (sendEmail && sendEmailRunsAt(rest, index)) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
-    const [written = ""] = bare.split("=");
-    const name = program === "npm" ? npmName(written).replace(NPM_NO, "") : written;
-    if (options.includes(name)) return true;
     const dashes = word.length - bare.length;
     if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
-    if (shortened === undefined || name.length < shortened.letters) return false;
-    return dashes >= shortened.dashes && options.some((option) => option.startsWith(name));
+    const [written = ""] = bare.split("=");
+    const plain = program === "npm" ? npmName(written) : written;
+    const name = program === "npm" ? plain.replace(NPM_NO, "") : plain;
+    const found =
+      name === plain ? options : options.filter((option) => !NPM_OFF_AFTER_NO.includes(option));
+    return found.some(
+      (option) =>
+        option === name ||
+        (shortened !== undefined &&
+          dashes >= shortened.dashes &&
+          name.length >= shortened.letters &&
+          option.startsWith(name)),
+    );
   });
 }
 

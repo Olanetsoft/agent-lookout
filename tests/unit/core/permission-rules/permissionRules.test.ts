@@ -427,6 +427,9 @@ describe("allow rules that could change the rules are refused when written", () 
     ).toMatch(/runs another program/);
     expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
     expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run amend -- --no-edit" }),
+    ).toBeNull();
+    expect(
       ruleProblem({
         decision: "allow",
         tool: "Bash",

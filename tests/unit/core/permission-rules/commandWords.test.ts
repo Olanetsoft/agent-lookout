@@ -1045,11 +1045,13 @@ describe("npm's editor and browser", () => {
     ["npm edit lodash --editor ./x.sh"],
     ["npm edit lodash --ed=./x.sh"],
     ["npm edit lodash -editor=./x.sh"],
-    ["npm edit lodash --no-editor=./x.sh"],
     ["npm config edit --edito=./x.sh"],
     // npm hands the editor to every program a script runs, an npm run again among them.
     ["npm run commit --editor=./x.sh"],
     ["npm test -- --editor=./x.sh"],
+    // A script's npm takes the word after a start of --editor as its value.
+    ["npm run release -- --edit"],
+    ["npm test -- --edit ./x.sh"],
     // In other capitals, or with `_`, npm hands it on as npm_config_editor, which a script's npm reads.
     ["npm test --EDITOR=./x.sh"],
     ["npm run commit --Editor=./x.sh"],
@@ -1080,6 +1082,13 @@ describe("npm's editor and browser", () => {
     ["npm config get registry"],
     ["npm config list"],
     ["npm ls --depth=0"],
+    // npm reads --no-editor and --no-call as no editor and no call, and leaves a value after = as a word of its own.
+    ["npm edit lodash --no-editor=./x.sh"],
+    ["npm config edit --no-editor"],
+    ["npm run commit -- --no-edit"],
+    ["npm run amend -- --no-edit"],
+    ["npm test -- --no-edit"],
+    ["npm test --no-call=./x.sh"],
     // After the -- that ends npm's options, the test runner's own.
     ["npm test -- --browser=firefox"],
     ["npm run e2e -- --browser=chromium"],
