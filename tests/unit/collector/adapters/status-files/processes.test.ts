@@ -2,6 +2,9 @@ import { describe, expect, test } from "vitest";
 
 import {
   createStatusFileProcesses,
+  parseProcessStates,
+  psStateArgs,
+  withNoState,
   type NamedProcess,
 } from "@collector/adapters/status-files/processes";
 import { DAY, HOUR, MINUTE, NOW, SECOND } from "@tests/fixtures/statusFiles";
@@ -13,14 +16,21 @@ function lstart(at: number): string {
 }
 
 /**
- * The processes of a folder of status files: a clock, the files, and the
- * processes that run with when each started, all of which the test changes.
+ * The processes of a folder of status files: a clock, the files, the
+ * processes that run with when each started, and those of them that have
+ * ended and not been collected, all of which the test changes. With
+ * `readsProc`, those are told by `/proc`, as on Linux, and otherwise by `ps`.
  */
-function setUp({ asksPs = true }: { asksPs?: boolean } = {}) {
+function setUp({
+  asksPs = true,
+  readsProc = false,
+}: { asksPs?: boolean; readsProc?: boolean } = {}) {
   const clock = { now: NOW };
   const files = new Map<string, NamedProcess>();
   const running = new Map<number, number>();
+  const zombies = new Set<number>();
   const ps = { runs: [] as number[][], answers: true };
+  const proc = { asked: [] as number[] };
   const processes = createStatusFileProcesses({
     isAlive: (pid) => running.has(pid),
     readStarts: asksPs
@@ -30,9 +40,17 @@ function setUp({ asksPs = true }: { asksPs?: boolean } = {}) {
           return new Map(
             pids.flatMap((pid) => {
               const start = running.get(pid);
-              return start === undefined ? [] : [[pid, lstart(start)] as const];
+              if (start === undefined) return [];
+              const state = zombies.has(pid) ? "Z" : "Ss";
+              return [[pid, { start: lstart(start), state }] as const];
             }),
           );
+        }
+      : null,
+    isZombie: readsProc
+      ? async (pid) => {
+          proc.asked.push(pid);
+          return zombies.has(pid);
         }
       : null,
     now: () => clock.now,
@@ -41,7 +59,9 @@ function setUp({ asksPs = true }: { asksPs?: boolean } = {}) {
     clock,
     files,
     running,
+    zombies,
     ps,
+    proc,
     processes,
     /** Writes a file, with the clock's time unless it keeps another. */
     write(fileName: string, pid: number, fields: Partial<NamedProcess> = {}) {
@@ -243,6 +263,75 @@ describe("a running agent is never taken for another program", () => {
     write("a.json", 100, { mtimeMs: NOW - 6 * DAY });
     write("b.json", 101, { mtimeMs: NOW - 5 * SECOND });
     expect(await poll()).toEqual(["a.json", "b.json"]);
+  });
+});
+
+describe("a process that has ended and whose parent has not collected it", () => {
+  test("on a Mac, is gone once ps says its state is Z, which it asks for in the same run, and stays gone", async () => {
+    const { running, zombies, ps, write, poll } = setUp();
+    running.set(100, NOW - MINUTE);
+    write("a.json", 100);
+    expect(await poll()).toEqual(["a.json"]);
+
+    // Killed outright: signal 0 still finds it until its parent collects it.
+    zombies.add(100);
+    expect(await poll()).toEqual(["a.json"]);
+    expect(await poll(30 * SECOND)).toEqual([]);
+    expect(ps.runs).toEqual([[100], [100]]);
+
+    // Gone for good, whoever has its ID, until its file is written again.
+    zombies.delete(100);
+    expect(await poll(HOUR)).toEqual([]);
+  });
+
+  test("on Linux, is gone at the next poll, and a process that runs is kept", async () => {
+    const { running, zombies, proc, write, poll } = setUp({ asksPs: false, readsProc: true });
+    running.set(100, NOW - MINUTE).set(101, NOW - MINUTE);
+    write("a.json", 100);
+    write("b.json", 101);
+    expect(await poll()).toEqual(["a.json", "b.json"]);
+    zombies.add(100);
+    expect(await poll()).toEqual(["b.json"]);
+    expect(await poll()).toEqual(["b.json"]);
+    // Asked of each process signal 0 finds, on every poll, and never again of one found gone.
+    expect(proc.asked).toEqual([100, 101, 100, 101, 101]);
+  });
+
+  test("is not looked for where neither ps nor /proc is asked", async () => {
+    const { running, zombies, write, poll } = setUp({ asksPs: false });
+    running.set(100, NOW - MINUTE);
+    zombies.add(100);
+    write("a.json", 100);
+    expect(await poll()).toEqual(["a.json"]);
+  });
+});
+
+describe("ps, asked for states", () => {
+  test("is asked for each process's ID, state and start, and nothing else", () => {
+    expect(psStateArgs([100, 200])).toEqual(["-o", "pid=,stat=,lstart=", "-p", "100,200"]);
+  });
+
+  test("is read as the ps of macOS prints it, a zombie's state included, and a line of another shape is left out", () => {
+    const printed = [
+      "  100 Ss   Mon Oct  5 11:00:00 2026    ",
+      "94045 ZN   Tue Dec  1 01:46:02 2026",
+      "  300 R+   Mon Oct  5 11:00:00 2026",
+      "garbage",
+      "  400 S",
+      "",
+    ].join("\n");
+    expect(parseProcessStates(printed)).toEqual(
+      new Map([
+        [100, { start: "Mon Oct  5 11:00:00 2026", state: "Ss" }],
+        [94045, { start: "Tue Dec  1 01:46:02 2026", state: "ZN" }],
+        [300, { start: "Mon Oct  5 11:00:00 2026", state: "R+" }],
+      ]),
+    );
+  });
+
+  test("a reader of starts alone gives no state", async () => {
+    const read = withNoState(async (pids) => new Map(pids.map((pid) => [pid, lstart(NOW)])));
+    expect(await read([100])).toEqual(new Map([[100, { start: lstart(NOW), state: null }]]));
   });
 });
 

@@ -16,15 +16,18 @@ import { plausibleTime } from "../../../core/time.ts";
 import { tildify } from "../../files/paths.ts";
 import { isMissing, nodeIo, type OpenFile, type ReadOnlyIo } from "../../files/readOnlyIo.ts";
 import { POLL_INTERVAL_MS } from "../../poller.ts";
+import { createZombieCheck, type IsZombie } from "../../processes/linuxProcesses.ts";
 import { isProcessAlive } from "../../processes/pids.ts";
-import {
-  readProcessStartsWithPs,
-  START_CHECK_TTL_MS,
-  type ReadProcessStarts,
-} from "../../processes/processStart.ts";
+import { START_CHECK_TTL_MS, type ReadProcessStarts } from "../../processes/processStart.ts";
 import type { Adapter, AdapterResult } from "../adapter.ts";
 import { every } from "../words.ts";
-import { createStatusFileProcesses, type NamedProcess } from "./processes.ts";
+import {
+  createStatusFileProcesses,
+  readProcessStatesWithPs,
+  withNoState,
+  type NamedProcess,
+  type ReadProcessStates,
+} from "./processes.ts";
 import {
   isStatusFileName,
   MAX_FILE_BYTES,
@@ -82,10 +85,20 @@ export interface StatusFileAdapterOptions {
   /** How the folder is read: the same reading-only access the Codex adapter has. */
   io?: ReadOnlyIo;
   isAlive?: (pid: number) => boolean;
-  /** Whether `ps` is asked when a process started: on a Mac alone. Defaults to this system. */
+  /**
+   * Whether `ps` is asked when a process started and its state, on a Mac, or
+   * a process's state is read from `/proc`, on Linux. Defaults to this system.
+   */
   platform?: NodeJS.Platform;
-  /** Reads when processes started, on a Mac. Defaults to asking `ps`. */
+  /** Reads when processes started, and their states, on a Mac. Defaults to asking `ps`. */
+  readProcessStates?: ReadProcessStates;
+  /**
+   * Reads when processes started, with no state, on a Mac, in place of
+   * `readProcessStates`, as tests of the whole collector give, so it runs no `ps`.
+   */
   readProcessStarts?: ReadProcessStarts;
+  /** Whether a process is a zombie with no thread running, on Linux. Defaults to reading `/proc`. */
+  isZombie?: IsZombie;
   /**
    * How often the poller calls `poll()`, which is how often the folder is read.
    * The adapter keeps no timer of its own: this is only stated in `watching`.
@@ -115,14 +128,18 @@ interface Read {
 
 /**
  * What Sources says tells a file's process from another program given its
- * process ID, and how often that is asked.
+ * process ID, or from one that has ended, and how often that is asked.
  */
-function processCheckFacts(asksPs: boolean, pollIntervalMs: number): SourceFact[] {
-  if (!asksPs) {
+function processCheckFacts(platform: NodeJS.Platform, pollIntervalMs: number): SourceFact[] {
+  if (platform === "linux") {
+    const value = `signal 0, then the state in /proc/<pid>/stat, ${every(pollIntervalMs)}`;
+    return [{ label: "Process check", value }];
+  }
+  if (platform !== "darwin") {
     return [{ label: "Process check", value: `signal 0 alone, ${every(pollIntervalMs)}` }];
   }
   return [
-    { label: "Process check", value: "ps -o pid=,lstart= -p <pids>" },
+    { label: "Process check", value: "ps -o pid=,stat=,lstart= -p <pids>" },
     {
       label: "Process check run",
       value: `${every(START_CHECK_TTL_MS)} while a file's process runs, and sooner when another appears`,
@@ -155,10 +172,11 @@ function counted(count: number, one: string, many: string): string {
  * file, is skipped and counted, the first one by name is named, and the rest
  * are read as before. `statusFile.ts` has the format.
  *
- * - A file that names a process which has gone, or whose pid another program
- *   has since been given (`processes.ts`), is a leftover from an agent that
- *   stopped without tidying up, and its session is not shown, unless it says
- *   it finished or failed: those are expected to have no process.
+ * - A file that names a process which has gone, ended and not been collected,
+ *   or whose pid another program has since been given (`processes.ts`), is a
+ *   leftover from an agent that stopped without tidying up, and its session
+ *   is not shown, unless it says it finished or failed: those are expected to
+ *   have no process.
  * - A finished or failed session is shown for 24 hours, counted from its
  *   status time or, without one, from when its file was last written. The file
  *   says the session is over, so this holds even while its process runs, as an
@@ -182,10 +200,16 @@ export function createStatusFileAdapter(options: StatusFileAdapterOptions = {}):
   const now = options.now ?? Date.now;
   const io = options.io ?? nodeIo;
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
-  const asksPs = (options.platform ?? process.platform) === "darwin";
+  const platform = options.platform ?? process.platform;
+  const starts = options.readProcessStarts;
   const processes = createStatusFileProcesses({
     isAlive: options.isAlive ?? isProcessAlive,
-    readStarts: asksPs ? (options.readProcessStarts ?? readProcessStartsWithPs) : null,
+    readStarts:
+      platform === "darwin"
+        ? (options.readProcessStates ??
+          (starts === undefined ? readProcessStatesWithPs : withNoState(starts)))
+        : null,
+    isZombie: platform === "linux" ? (options.isZombie ?? createZombieCheck()) : null,
     now,
   });
 
@@ -213,7 +237,7 @@ export function createStatusFileAdapter(options: StatusFileAdapterOptions = {}):
       facts.push(
         { label: "Files read", value: String(files.read) },
         { label: "Files skipped", value: String(files.skipped) },
-        ...processCheckFacts(asksPs, pollIntervalMs),
+        ...processCheckFacts(platform, pollIntervalMs),
       );
     }
     return facts;

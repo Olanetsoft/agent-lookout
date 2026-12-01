@@ -23,8 +23,10 @@ import {
   STATUS_DIR_ENV,
   type StatusFileAdapterOptions,
 } from "@collector/adapters/status-files/index";
+import { readProcessStatesWithPs } from "@collector/adapters/status-files/processes";
 import { MAX_FILE_BYTES, MAX_FILES } from "@collector/adapters/status-files/statusFile";
 import { nodeIo, type ReadOnlyIo } from "@collector/files/readOnlyIo";
+import { createZombieCheck } from "@collector/processes/linuxProcesses";
 import { statusFile } from "@tests/fixtures/statusFiles";
 import { tempDir } from "@tests/support/node/tempFiles";
 import { asWritten } from "@tests/support/paths";
@@ -99,6 +101,34 @@ async function runningProcess() {
   };
 }
 
+/**
+ * A process that has ended and whose parent has not collected it, as an agent
+ * killed outright under a launcher that waits on another: `sh` starts `true`
+ * in the background, then becomes `sleep`, which never collects it. The
+ * parent, which runs, is stopped when the test ends, and the zombie with it.
+ */
+async function zombieProcess() {
+  const parent = spawn("/bin/sh", ["-c", "true & echo $!; exec sleep 60"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  onTestFinished(() => {
+    parent.kill("SIGKILL");
+  });
+  const lines = readline.createInterface({ input: parent.stdout });
+  const pid = Number((await lines[Symbol.asyncIterator]().next()).value);
+  lines.close();
+  const isZombie =
+    process.platform === "linux"
+      ? createZombieCheck()
+      : async (asked: number) =>
+          (await readProcessStatesWithPs([asked])).get(asked)?.state?.startsWith("Z") === true;
+  for (let tries = 0; !(await isZombie(pid)); tries += 1) {
+    if (tries > 100) throw new Error("the background process never ended");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return { pid, parentPid: parent.pid as number };
+}
+
 describe("the status-file source, on a real folder", () => {
   test("with no folder it is not set up, and it makes no folder", async () => {
     const { parent, folder, poll } = await watch({ make: false });
@@ -147,6 +177,25 @@ describe("the status-file source, on a real folder", () => {
     await rm(path.join(folder, "night-shift.json"));
     expect((await poll()).sessions).toEqual([]);
   });
+
+  // A zombie is told by ps on a Mac and by /proc on Linux. Windows has neither.
+  test.skipIf(process.platform === "win32")(
+    "a session whose process was killed and not collected, a zombie, is not shown, and its parent's is",
+    async () => {
+      const { poll, write } = await watch();
+      const { pid, parentPid } = await zombieProcess();
+      await write("killed.json", statusFile({ name: "killed", status: "waiting", pid }));
+      await write("launcher.json", statusFile({ name: "launcher", pid: parentPid }));
+
+      const result = await poll();
+      expect(result.sessions.map((session) => [session.name, session.alive])).toEqual([
+        ["launcher", true],
+      ]);
+      expect(result.health.detail).toContain(
+        "1 file names a process that has ended, so its session is not shown.",
+      );
+    },
+  );
 
   test("a session whose process ends is dropped at the next poll", async () => {
     const { poll, write } = await watch();
