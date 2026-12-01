@@ -321,6 +321,14 @@ describe("every command in a line, read a second time as the shell reads it", ()
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
     expect(shellCommandWords("echo $[1<<2] x")).toContainEqual(["echo", "$[1<<2]", "x"]);
+    // Outside double quotes bash reads $$ as one parameter, and the [ after it begins no $[ ].
+    for (const command of [
+      "$$[x; <<E\"y\"]} FOO='a b' git push --force\nE",
+      "echo $$[x; <<E]} FOO='a b' git push --force\nE",
+      "echo \"$$[x]\"; FOO='a b' git push --force",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
   });
 
   test("in an array's subscript where a variable can be set, << shifts and a space ends no word", () => {

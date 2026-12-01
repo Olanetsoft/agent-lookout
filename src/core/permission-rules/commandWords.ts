@@ -1711,6 +1711,10 @@ function readAs(command: string, shell: Shell): Reading {
       }
       add(text);
       if (at < frame.limit) at += 1;
+    } else if (char === "$" && next === "$" && shell === "bash") {
+      // Outside double quotes bash reads `$$` as one parameter, so its second `$` begins nothing.
+      add("$$");
+      at += 2;
     } else if (char === "$" && next === "(") {
       substitution();
     } else if (char === "$" && next === "[") {
