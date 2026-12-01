@@ -233,6 +233,24 @@ test("ending the sessions left running ends the stale one asked for, and says wh
   expect(store.getState().snapshot!.sessions.some((s) => s.id === stale.id)).toBe(false);
 });
 
+test("with the id of the event held, the others at its time are listed too, as the collector lists them", async () => {
+  store.show("waiting");
+  const checkout = store.getState().snapshot!.sessions.find((s) => s.name === "checkout-flow")!;
+  await stop(checkout.id);
+  const all = store.getState().events;
+  const stopped = all.find((event) => event.kind === "stopped")!;
+  const later = all.filter((event) => event.at > stopped.at);
+  const sameTime = all.filter((event) => event.at === stopped.at && event.id !== stopped.id);
+  expect(sameTime.map((event) => event.kind)).toEqual(["ended"]);
+
+  const since = `/api/events?since=${stopped.at}`;
+  const { body } = await json(`${since}&after=${encodeURIComponent(stopped.id)}`);
+  expect(body.events).toEqual(
+    all.filter((event) => later.includes(event) || sameTime.includes(event)),
+  );
+  expect((await json(since)).body.events).toEqual(later);
+});
+
 test("events since a moment are only the later ones", async () => {
   const all = store.getState().events;
   const { body } = await json(`/api/events?since=${all[1].at}`);

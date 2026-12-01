@@ -933,7 +933,33 @@ test("events are asked for since the newest one held, and merged newest first", 
   collector.events.push(event(3, T0 + 1_000));
   await beat();
 
-  expect(collector.requests).toContain(`/api/events?since=${T0 - 4_000}`);
+  expect(collector.requests).toContain(`/api/events?since=${T0 - 4_000}&after=event-2`);
+  expect(store.getState().events.map((e) => e.id)).toEqual(["event-3", "event-2", "event-1"]);
+  stop();
+});
+
+test("an event added in the same millisecond as the one held, after it was asked for, is shown once", async () => {
+  const collector = fakeCollector();
+  const events = createEventStore();
+  setApiHost(async (path, init) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname !== "/api/events") return collector.host(path, init);
+    const since = Number(url.searchParams.get("since"));
+    const after = url.searchParams.get("after") ?? undefined;
+    return json({ events: events.list({ since, after }) });
+  });
+  events.add([event(1, T0 - 9_000), event(2, T0)]);
+  const store = createCollectorStore();
+  const stop = store.subscribe(() => {});
+  await settle();
+  expect(store.getState().events.map((e) => e.id)).toEqual(["event-2", "event-1"]);
+
+  // As a rule answers two requests at once.
+  events.add([event(3, T0)]);
+  await beat();
+  expect(store.getState().events.map((e) => e.id)).toEqual(["event-3", "event-2", "event-1"]);
+
+  await beat();
   expect(store.getState().events.map((e) => e.id)).toEqual(["event-3", "event-2", "event-1"]);
   stop();
 });
@@ -987,7 +1013,7 @@ test("after a restart the page holds what a page loaded then does, the events ke
   await beat();
   expect(store.getState().events.map((e) => e.id)).toEqual(["event-3", "event-2", "event-1"]);
   expect(eventRequests(collector)).toEqual([
-    `/api/events?since=${T0 - 4_000}`,
+    `/api/events?since=${T0 - 4_000}&after=event-2`,
     "/api/events?since=0",
   ]);
 
@@ -995,7 +1021,7 @@ test("after a restart the page holds what a page loaded then does, the events ke
   collector.events.push(event(4, T0 + 3_000));
   collector.requests.length = 0;
   await beat();
-  expect(eventRequests(collector)).toEqual([`/api/events?since=${T0 + 600}`]);
+  expect(eventRequests(collector)).toEqual([`/api/events?since=${T0 + 600}&after=event-3`]);
   const fresh = createCollectorStore();
   const stopFresh = fresh.subscribe(() => {});
   await settle();
@@ -1248,68 +1274,85 @@ test("a beat that ticks while a poll is still out does not start a second one", 
   stop();
 });
 
-test("with the collector's clock set back it is sent each event once, however many follow", async () => {
-  const collector = fakeCollector();
-  const events = createEventStore();
-  const sent: string[] = [];
-  setApiHost(async (path, init) => {
-    const url = new URL(path, "http://localhost");
-    if (url.pathname !== "/api/events") return collector.host(path, init);
-    const answer = events.list({ since: Number(url.searchParams.get("since")) });
-    sent.push(...answer.map(({ id }) => id));
-    return json({ events: answer });
-  });
-  events.add([event(0, T0)]);
-  const store = createCollectorStore();
-  const stop = store.subscribe(() => {});
-  await settle();
+/** What the collector reads of the page's question for events, as now, or as before it read the id. */
+const EVENT_ASKS = [
+  ["the time and the id", (url: URL) => url.searchParams.get("after") ?? undefined],
+  ["the time alone", () => undefined],
+] as const;
 
-  const added = ["event-0"];
-  // More than the collector holds, so that it lets the latest of all go.
-  while (added.length < 1_100) {
-    const first = added.length;
-    const more = Array.from({ length: 100 }, (_, n) => event(first + n, T0 - DAY + first + n));
-    events.add(more);
-    added.push(...more.map(({ id }) => id));
-    await beat();
-    await beat();
-  }
-  expect([...sent].sort()).toEqual([...added].sort());
-  expect(store.getState().events).toHaveLength(MAX_EVENTS);
-  expect(store.getState().events[0]?.id).toBe(added.at(-1));
-  stop();
-});
+test.each(EVENT_ASKS)(
+  "with the collector's clock set back and reading %s, it is sent each event once, however many follow",
+  async (_, readAfter) => {
+    const collector = fakeCollector();
+    const events = createEventStore();
+    const sent: string[] = [];
+    setApiHost(async (path, init) => {
+      const url = new URL(path, "http://localhost");
+      if (url.pathname !== "/api/events") return collector.host(path, init);
+      const answer = events.list({
+        since: Number(url.searchParams.get("since")),
+        after: readAfter(url),
+      });
+      sent.push(...answer.map(({ id }) => id));
+      return json({ events: answer });
+    });
+    events.add([event(0, T0)]);
+    const store = createCollectorStore();
+    const stop = store.subscribe(() => {});
+    await settle();
 
-test("with as many events as it holds and the collector's clock set back, it holds the newest, as a page opened then does", async () => {
-  const collector = fakeCollector();
-  const events = createEventStore();
-  setApiHost(async (path, init) => {
-    const url = new URL(path, "http://localhost");
-    if (url.pathname !== "/api/events") return collector.host(path, init);
-    const since = url.searchParams.get("since");
-    return json({ events: events.list(since === "0" ? {} : { since: Number(since) }) });
-  });
-  events.add(Array.from({ length: MAX_EVENTS }, (_, n) => event(n, T0 + n)));
-  const store = createCollectorStore();
-  const stop = store.subscribe(() => {});
-  await settle();
+    const added = ["event-0"];
+    // More than the collector holds, so that it lets the latest of all go.
+    while (added.length < 1_100) {
+      const first = added.length;
+      const more = Array.from({ length: 100 }, (_, n) => event(first + n, T0 - DAY + first + n));
+      events.add(more);
+      added.push(...more.map(({ id }) => id));
+      await beat();
+      await beat();
+    }
+    expect([...sent].sort()).toEqual([...added].sort());
+    expect(store.getState().events).toHaveLength(MAX_EVENTS);
+    expect(store.getState().events[0]?.id).toBe(added.at(-1));
+    stop();
+  },
+);
 
-  for (let n = 0; n < 5; n += 1) {
-    events.add([event(MAX_EVENTS + n, T0 - DAY + n)]);
-    await beat();
-  }
-  // Latest first, so those added last are at the end, and the five added first have gone.
-  const held = store.getState().events.map(({ id }) => id);
-  expect(held).toHaveLength(MAX_EVENTS);
-  expect(held.slice(-5)).toEqual([4, 3, 2, 1, 0].map((n) => `event-${MAX_EVENTS + n}`));
-  expect(held).not.toContain("event-4");
-  const fresh = createCollectorStore();
-  const stopFresh = fresh.subscribe(() => {});
-  await settle();
-  expect(store.getState().events).toEqual(fresh.getState().events);
-  stopFresh();
-  stop();
-});
+test.each(EVENT_ASKS)(
+  "with as many events as it holds, the collector's clock set back and reading %s, it holds the newest, as a page opened then does",
+  async (_, readAfter) => {
+    const collector = fakeCollector();
+    const events = createEventStore();
+    setApiHost(async (path, init) => {
+      const url = new URL(path, "http://localhost");
+      if (url.pathname !== "/api/events") return collector.host(path, init);
+      const since = url.searchParams.get("since");
+      return json({
+        events: events.list(since === "0" ? {} : { since: Number(since), after: readAfter(url) }),
+      });
+    });
+    events.add(Array.from({ length: MAX_EVENTS }, (_, n) => event(n, T0 + n)));
+    const store = createCollectorStore();
+    const stop = store.subscribe(() => {});
+    await settle();
+
+    for (let n = 0; n < 5; n += 1) {
+      events.add([event(MAX_EVENTS + n, T0 - DAY + n)]);
+      await beat();
+    }
+    // Latest first, so those added last are at the end, and the five added first have gone.
+    const held = store.getState().events.map(({ id }) => id);
+    expect(held).toHaveLength(MAX_EVENTS);
+    expect(held.slice(-5)).toEqual([4, 3, 2, 1, 0].map((n) => `event-${MAX_EVENTS + n}`));
+    expect(held).not.toContain("event-4");
+    const fresh = createCollectorStore();
+    const stopFresh = fresh.subscribe(() => {});
+    await settle();
+    expect(store.getState().events).toEqual(fresh.getState().events);
+    stopFresh();
+    stop();
+  },
+);
 
 test("merging keeps the newest events and drops the oldest past the limit", () => {
   const known = Array.from({ length: MAX_EVENTS }, (_, i) => event(i, T0 - i * 1_000));

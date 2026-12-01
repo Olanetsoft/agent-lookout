@@ -191,9 +191,13 @@ function parseEvents(data: unknown): SessionEvent[] {
   return events;
 }
 
-/** The events after a moment, or every one for 0. */
-function eventsSince(since: number): Promise<SessionEvent[]> {
-  return getJson(`/api/events?since=${since}`).then(parseEvents);
+/**
+ * The events added after the one held, by its time and its id, or every one
+ * for 0. The id finds another added in the same millisecond after it.
+ */
+function eventsSince(since: number, after?: string): Promise<SessionEvent[]> {
+  const id = after === undefined ? "" : `&after=${encodeURIComponent(after)}`;
+  return getJson(`/api/events?since=${since}${id}`).then(parseEvents);
 }
 
 function parseHistory(data: unknown): CollectorHistory {
@@ -273,7 +277,8 @@ export function createCollectorStore(options: CollectorStoreOptions = {}): Colle
   let hourCurrentAt: number | null = null;
   /**
    * The events held, the one added last first, which the next poll asks what
-   * followed: not always the latest, once the collector's clock was set back.
+   * followed, by its time and its id: not always the latest, once the
+   * collector's clock was set back.
    */
   let added: SessionEvent[] = [];
 
@@ -292,7 +297,7 @@ export function createCollectorStore(options: CollectorStoreOptions = {}): Colle
         hourCurrentAt === null || askedAt - hourCurrentAt > HISTORY_WINDOW_MS - STALE_AFTER_MS;
       const [sessions, newer, history] = await Promise.allSettled([
         getJson("/api/sessions").then(parseSnapshot),
-        eventsSince(added[0]?.at ?? 0),
+        eventsSince(added[0]?.at ?? 0, added[0]?.id),
         getJson(`/api/history?windowMs=${wholeHour ? HISTORY_KEPT_MS : HISTORY_WINDOW_MS}`).then(
           parseHistory,
         ),
