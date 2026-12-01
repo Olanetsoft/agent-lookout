@@ -239,6 +239,24 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a here-document begun inside $( ), backticks or <( ) that close on its line takes no lines after it", () => {
+    for (const command of [
+      'echo $(echo <<EOF)\nFOO="a b" git push --force\nEOF',
+      'echo "$(cat <<EOF)"\nFOO="a b" git push --force\nEOF',
+      'echo `cat <<EOF`\nFOO="a b" git push --force\nEOF',
+      'cat <(cat <<EOF)\nFOO="a b" git push --force\nEOF',
+      'x=1; echo $(( 1 )<<2 )\nFOO="a b" git push --force',
+      'echo "${B:-{}$(cat <<EOF)}"\nFOO="a b" git push --force\nEOF',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo $(cat <<EOF) <<END\ngit push\nEND\ngit status")).toEqual([
+      ["cat"],
+      ["echo", "$(cat <<EOF)"],
+      ["git", "status"],
+    ]);
+  });
+
   test("in arithmetic, << shifts and # begins no comment, so neither passes over what follows", () => {
     for (const command of [
       'echo $((1<<2))\nFOO="a b" git push --force',

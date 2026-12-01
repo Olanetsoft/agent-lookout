@@ -1107,7 +1107,8 @@ function readAs(command: string, shell: Shell): Reading {
   const commands: string[][] = [];
   const runLines: string[] = [];
   let zshMayDiffer = false;
-  const heres: { end: string; tabs: boolean }[] = [];
+  /** The here-documents begun on the line, each with the `$( )`, `<( )` or backticks it was begun in. */
+  let heres: { end: string; tabs: boolean; frame: Frame }[] = [];
   const frames: Frame[] = [frameAt("", 0)];
   let frame = frames[0] as Frame;
   let at = 0;
@@ -1128,7 +1129,7 @@ function readAs(command: string, shell: Shell): Reading {
     if (next === "word") {
       frame.words.push(word);
       frame.again.push(wordAgain);
-    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
+    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs", frame });
   };
   const endCommand = () => {
     endWord();
@@ -1192,6 +1193,8 @@ function readAs(command: string, shell: Shell): Reading {
   const close = (to: number) => {
     endCommand();
     const { from } = frame;
+    // A here-document begun inside, on the line it closes on, takes no lines after it.
+    heres = heres.filter((here) => here.frame !== frame);
     frames.pop();
     frame = frames.at(-1) as Frame;
     add(command.slice(from, to), READ_ALREADY);
@@ -1227,7 +1230,7 @@ function readAs(command: string, shell: Shell): Reading {
         at = stop + 1;
       }
     }
-    heres.length = 0;
+    heres = [];
   };
 
   while (at < command.length) {
