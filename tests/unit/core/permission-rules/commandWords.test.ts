@@ -82,6 +82,8 @@ describe("one plain command, which an allow rule may answer", () => {
     // A variable set for the command.
     ["NODE_OPTIONS=--require=./evil.js npm test", "a variable set before it"],
     ["PATH=/tmp npm test", "PATH set before it"],
+    ["PATH+=:/x rm", "a value added to PATH before it"],
+    ["GIT_PAGER+=./x.sh git log", "a value added to a variable before it"],
     // Letters that look like others.
     ["npm tеst", "a Cyrillic e"],
     ["nрm test", "a Cyrillic r"],
@@ -126,6 +128,7 @@ describe("every command in a line, read loosely for a deny or an ask rule", () =
 
   test("variables set before a command, and a !, are passed over", () => {
     expect(looseCommandWords("FORCE=1 DEBUG=x rm -rf build")).toEqual([["rm", "-rf", "build"]]);
+    expect(looseCommandWords("PATH+=:/x rm x")).toEqual([["rm", "x"]]);
     expect(looseCommandWords("! git push")).toEqual([["git", "push"]]);
   });
 

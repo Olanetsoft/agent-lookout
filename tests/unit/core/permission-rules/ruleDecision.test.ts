@@ -168,6 +168,17 @@ describe("an allow rule answers only what the person could allow by hand now", (
     expect(decideByRules([ALLOW_TESTS], bash(command))).toBeNull();
   });
 
+  test("an allow rule that begins by setting a variable, with = or +=, answers nothing, should a list hold one", () => {
+    for (const [command, request] of [
+      ["NODE_OPTIONS=--require=./x.js npm test:*", "NODE_OPTIONS=--require=./x.js npm test"],
+      ["GIT_PAGER+=./x.sh git log:*", "GIT_PAGER+=./x.sh git log"],
+      ["PATH+=:./bin rm:*", "PATH+=:./bin rm x"],
+    ] as const) {
+      const held = rule({ decision: "allow", tool: "Bash", command });
+      expect(decideByRules([held], bash(request)), request).toBeNull();
+    }
+  });
+
   test("a Bash request with an input that is not timeout or run_in_background is held for the person", () => {
     const quietly = bash("npm test", { inputNames: ["timeout", "run_in_background"] });
     expect(decideByRules([ALLOW_TESTS], quietly)?.decision).toBe("allow");

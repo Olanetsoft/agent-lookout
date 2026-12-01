@@ -632,8 +632,8 @@ export function folderReachesOwnFiles(folder: string, ownPaths: readonly string[
 /** A character a word of a plain command may hold: nothing any shell gives a meaning to. */
 const PLAIN_WORD = /^[A-Za-z0-9_\-.,/:=+@%]+$/;
 
-/** A word that sets a variable for the command after it, `NAME=value`. */
-export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A word that sets a variable for the command after it, `NAME=value` or `NAME+=value`. */
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 
 /**
  * The words of one plain command, as they run, or null when the command is
@@ -648,7 +648,7 @@ export function plainCommandWords(command: string): string[] | null {
     // zsh expands `=word` to the path of the program `word`.
     if (word.startsWith("=")) return null;
   }
-  // `NAME=value command` runs the command with another environment.
+  // `NAME=value command` and `NAME+=value command` run the command with another environment.
   if (ASSIGNMENT.test(words[0] as string)) return null;
   return words;
 }

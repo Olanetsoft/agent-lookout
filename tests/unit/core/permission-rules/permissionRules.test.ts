@@ -108,16 +108,19 @@ describe("the rules a person can write", () => {
     },
   );
 
-  test("a command that begins by setting a variable is refused, since it would match nothing", () => {
-    for (const decision of ["ask", "deny"] as const) {
-      expect(ruleProblem({ decision, tool: "Bash", command: "FORCE=1 npm test" })).toMatch(
-        /Begin the command with the program's name/,
+  test.each(["FORCE=1 npm test", "GIT_PAGER+=x git log:*"])(
+    "%j, which begins by setting a variable, is refused, since it would match nothing",
+    (command) => {
+      for (const decision of ["ask", "deny"] as const) {
+        expect(ruleProblem({ decision, tool: "Bash", command })).toMatch(
+          /Begin the command with the program's name/,
+        );
+      }
+      expect(ruleProblem({ decision: "allow", tool: "Bash", command })).toMatch(
+        /one plain command/,
       );
-    }
-    expect(ruleProblem({ decision: "allow", tool: "Bash", command: "FORCE=1 npm test" })).toMatch(
-      /one plain command/,
-    );
-  });
+    },
+  );
 
   test.each([
     "eval:*",
