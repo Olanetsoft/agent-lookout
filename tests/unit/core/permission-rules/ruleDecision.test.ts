@@ -428,6 +428,115 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
+  test("git send-email's options that run a command, and its server named by a program's path", () => {
+    const allowSendEmail = rule({ decision: "allow", tool: "Bash", command: "git send-email:*" });
+    for (const command of [
+      "git send-email --sendmail-cmd=./x.sh 0001.patch",
+      "git send-email --to-cm ./x.sh 0001.patch",
+      "git send-email -cc-cmd ./x.sh 0001.patch",
+      "git send-email +he=./x.sh 0001.patch",
+      "git send-email --h=./x.sh 0001.patch",
+      "git send-email --smtp-server=/tmp/x.sh 0001.patch",
+      "git send-email --smtp-server --identity=work /tmp/x.sh 0001.patch",
+    ]) {
+      expect(decideByRules([allowSendEmail], bash(command)), command).toBeNull();
+    }
+    for (const command of [
+      "git send-email --to=a@example.com 0001-fix.patch",
+      "git send-email --to a@example.com --cc b@example.com outgoing/",
+      "git send-email --smtp-server=smtp.example.com --smtp-server-port=587 0001.patch",
+    ]) {
+      expect(decideByRules([allowSendEmail], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
+  test("a template whose hooks the new repository runs", () => {
+    const allowClone = rule({ decision: "allow", tool: "Bash", command: "git clone:*" });
+    const allowInit = rule({ decision: "allow", tool: "Bash", command: "git init:*" });
+    const repo = "https://github.com/owner/repo.git";
+    expect(decideByRules([allowClone], bash(`git clone --template=./t ${repo}`))).toBeNull();
+    expect(decideByRules([allowClone], bash(`git clone --tem ./t ${repo}`))).toBeNull();
+    expect(decideByRules([allowInit], bash("git init --template=./t repo"))).toBeNull();
+    expect(decideByRules([allowClone], bash(`git clone --depth 1 ${repo}`))).toMatchObject({
+      decision: "allow",
+    });
+    expect(decideByRules([allowInit], bash("git init repo"))).toMatchObject({ decision: "allow" });
+    const allowInitDb = rule({ decision: "allow", tool: "Bash", command: "git init-db:*" });
+    expect(decideByRules([allowInitDb], bash("git init-db --template=./t repo"))).toBeNull();
+    expect(decideByRules([allowInitDb], bash("git init-db --te ./t repo"))).toBeNull();
+    expect(decideByRules([allowInitDb], bash("git init-db repo"))).toMatchObject({
+      decision: "allow",
+    });
+  });
+
+  test("git filter-branch's filters, git daemon's hook and git instaweb's server and browser", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["git filter-branch:*", "git filter-branch --tree-filter ./x.sh HEAD"],
+      ["git filter-branch:*", "git filter-branch -f --msg-filter ./x.sh -- --all"],
+      ["git filter-branch:*", "git filter-branch --setup ./x.sh HEAD"],
+      ["git daemon:*", "git daemon --access-hook=./x.sh --export-all /srv/git"],
+      ["git instaweb:*", "git instaweb --httpd=./x.sh"],
+      ["git instaweb:*", "git instaweb --ht ./x.sh"],
+      ["git instaweb:*", "git instaweb -ld ./x.sh"],
+      ["git instaweb:*", "git instaweb --browser=./x.sh"],
+      ["git instaweb:*", "git instaweb -m ./mods"],
+      ["git instaweb:*", "git instaweb --module-path=./mods"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["git filter-branch:*", "git filter-branch --subdirectory-filter lib -- --all"],
+      ["git filter-branch:*", "git filter-branch -f --prune-empty -- --all"],
+      ["git daemon:*", "git daemon --reuseaddr --base-path=/srv/git --export-all /srv/git"],
+      ["git instaweb:*", "git instaweb --local --port 4321"],
+      ["git instaweb:*", "git instaweb --stop"],
+      ["git merge:*", "git merge --commit main"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
+  test("npm's editor, in any capitals, and not its browser", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["npm edit:*", "npm edit lodash --editor=./x.sh"],
+      ["npm edit:*", "npm edit lodash --ed ./x.sh"],
+      ["npm run:*", "npm run commit --editor=./x.sh"],
+      // In other capitals, or with `_`, npm hands them on to a script's npm, which reads them.
+      ["npm test:*", "npm test --EDITOR=./x.sh"],
+      ["npm run commit:*", "npm run commit --Editor=./x.sh"],
+      ["npm test:*", "npm test --SCRIPT-SHELL=./x.sh"],
+      ["npm test:*", "npm test --script_shell=./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["npm edit:*", "npm edit lodash"],
+      ["npm docs:*", "npm docs lodash"],
+      ["npm bugs:*", "npm bugs"],
+      ["npm test:*", "npm test -- --browser=firefox"],
+      ["npm run:*", "npm run e2e -- --browser=chromium"],
+      ["npm run:*", "npm run amend -- --no-edit"],
+      ["npm test:*", "npm test -- --no-edit"],
+      ["npm edit:*", "npm edit lodash --no-editor"],
+      ["npm docs:*", "npm docs lodash --no-browser"],
+      ["npm docs:*", "npm docs lodash --browser=false"],
+      ["npm fund:*", "npm fund --no-browser"],
+      // npm 8 to 11 read any text given to --browser as true, the system's own opener.
+      ["npm docs:*", "npm docs --browser=./x.sh"],
+      ["npm bugs:*", "npm bugs --no-browser=./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

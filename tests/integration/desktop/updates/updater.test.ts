@@ -742,13 +742,18 @@ describe("a version that is ready, and a newer one", () => {
       ]);
       expect(world.helper).toBeNull();
       expect(world.settings.installingVersion).toBeNull();
-      // Its zip alone waits, beside what there is of the newer one.
-      const folder = path.dirname((await world.zip())!);
-      await vi.waitFor(async () => expect(await world.folders()).toHaveLength(2));
-      const waits = (await world.folders()).map((name) => path.join(world.data, name));
-      const zips = await Promise.all(waits.map((name) => readdir(name)));
-      expect(zips.flat()).toEqual([path.basename((await world.zip())!)]);
-      expect(waits).toContain(folder);
+      // Its zip alone waits, beside what there is of the newer one. The
+      // download the install stopped writes a part of its zip before its
+      // folder goes, so the folders are read once that one has gone.
+      await vi.waitFor(async () => {
+        const waits = (await world.folders()).map((name) => path.join(world.data, name));
+        expect(waits).toHaveLength(2);
+        const zips = await Promise.all(waits.map((name) => readdir(name)));
+        const zip = (await world.zip())!;
+        expect(path.basename(zip)).toContain("0.2.1");
+        expect(zips.flat()).toEqual([path.basename(zip)]);
+        expect(waits).toContain(path.dirname(zip));
+      });
 
       // What was in the way goes, and the person presses it again.
       goes();

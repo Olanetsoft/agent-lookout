@@ -7,6 +7,8 @@ Changes that a user of Agent Lookout would notice, newest first.
 ### Fixed
 
 - An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)
+- An allow rule leaves to you a `git send-email` command with `--sendmail-cmd`, `--to-cmd`, `--cc-cmd` or `--header-cmd`, whole or shortened as git takes them, such as `--sendm=./x.sh` or `+he=./x.sh`, or with `--smtp-server` given a program's path, such as `/usr/sbin/sendmail`, and a `git clone`, `git init` or `git init-db` command with `--template`, whose hooks the new repository runs. Before, the rule answered it, and Claude Code ran that program without asking you. (#536)
+- An allow rule leaves to you `git filter-branch` with `--setup` or any of its filters that take a command, such as `--tree-filter`, `git daemon --access-hook`, `git instaweb --httpd`, `--browser` or `--module-path`, and npm's `--editor`, as in `npm edit lodash --editor=./x.sh`, whole or shortened as git and npm take them. An npm option counts in any capitals and with `_` for `-` too, as in `npm test --EDITOR=./x.sh`, which npm hands on to an npm that its script runs. Before, the rule answered it, and Claude Code ran that program without asking you. (#540)
 
 ## 0.2.33 - 2026-12-01
 
