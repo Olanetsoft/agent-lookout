@@ -456,6 +456,9 @@ describe("every command in a line, read a second time as the shell reads it", ()
       'a[((& FOO="a b" git push --force  #\'))',
       ': <<E(a #b) ; FOO="a b" git push --force',
       '<<-E(($$\\\\\\\n] #; FOO="a b" git push --force\na[#))E) ',
+      // A line break there is part of the word too, and ;, & or | ends it.
+      '<<-E((]:\n\tE\na[((; FOO="a b" git push --force ',
+      'a[<<-E(\n\tE\n&FOO="a b" git push --force ',
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }

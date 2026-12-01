@@ -901,7 +901,8 @@ interface Frame {
   quotedWord: boolean;
   /**
    * In the zsh reading, the `(` open in the word being read, which zsh
-   * reads as part of it, as a pattern's group, with the blanks and `#` in it.
+   * reads as part of it, as a pattern's group, with the blanks, line breaks
+   * and `#` in it, though a `;`, `&` or `|` ends it.
    */
   group: number;
   /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
@@ -1827,6 +1828,9 @@ function readAs(command: string, shell: Shell): Reading {
       // and where bash joins its line to the next, zsh ends it at its line break in a `$( )`.
       if (stop > frame.limit || (lineBreak !== -1 && lineBreak < stop)) zshMayDiffer = true;
       at = Math.min(stop, frame.limit);
+    } else if (char === "\n" && frame.group > 0) {
+      add(char);
+      at += 1;
     } else if (char === "\n") {
       // A line break in arithmetic begins no here-document's lines.
       const lines = !inArithmetic();
