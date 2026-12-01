@@ -1305,8 +1305,9 @@ function zshPastPart(
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
-    // zsh reads `$$` as one parameter, whose second `$` begins nothing.
-    else if (char === "$" && next === "$") at += 1;
+    // zsh reads `$$` as one parameter, whose second `$` begins nothing, though a `( )` after it
+    // is read as a `$( )`, which ends where zsh ends the `( )` it reads as part of the word.
+    else if (char === "$" && next === "$" && command[at + 1] !== "(") at += 1;
     else if (part.end === ")" && !part.math && char === "#" && beginsComment(at - 1, part)) {
       const lineEnd = command.indexOf("\n", at);
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
@@ -1649,7 +1650,9 @@ function readAs(command: string, shell: Shell): Reading {
    * begins nothing. zsh reads a `[ ]` or `{ }` after it as part of the word,
    * up to the `]` or `}` that ends it, as in `$$[1]` or `$${a b}`, the `[ ]`
    * as arithmetic, with its quotes plain characters, and bash does not, so a
-   * line with one is read as zsh reads it too.
+   * line with one is read as zsh reads it too. zsh reads a `( )` after it as
+   * part of the word too, and the zsh reading reads the second `$` and the
+   * `( )` as a `$( )`, which ends there too.
    */
   const dollars = () => {
     add("$$");
@@ -1749,7 +1752,7 @@ function readAs(command: string, shell: Shell): Reading {
       else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
         add(next);
         at += 1;
-      } else if (char === "$" && next === "$" && shell === "zsh") {
+      } else if (char === "$" && next === "$" && shell === "zsh" && command[at + 2] !== "(") {
         dollars();
         continue;
       } else if (char === "$" && next === "(") {
@@ -1795,7 +1798,7 @@ function readAs(command: string, shell: Shell): Reading {
       }
       add(text);
       if (at < frame.limit) at += 1;
-    } else if (char === "$" && next === "$") {
+    } else if (char === "$" && next === "$" && (shell === "bash" || command[at + 2] !== "(")) {
       dollars();
     } else if (char === "$" && next === "(") {
       substitution();

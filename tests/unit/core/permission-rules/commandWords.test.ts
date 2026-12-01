@@ -339,6 +339,10 @@ describe("every command in a line, read a second time as the shell reads it", ()
       // In the [ ] after $$, which zsh reads as arithmetic, a quote is a plain character.
       "$$[\" #]]=1|FOO='a b' git push --force ",
       "<<'E'$$[']((; FOO=\"a b\" git push --force ",
+      // zsh reads a ( ) after $$ as part of its word too, and the zsh reading as a $( ).
+      '$$(( #\\\\\\\n<<-E\n)); FOO="a b" git push --force\\\n',
+      '<<E$$(\n)<<-E; FOO="a b" git push --force\n$${\nE\n',
+      '<<E]=1$$(;)`# \\\n)$[a[` FOO="a b" git push --force',
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
