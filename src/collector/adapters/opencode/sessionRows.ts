@@ -88,15 +88,15 @@ export function probeQueryFor(extras: V1Extras = {}): string {
 /** How far back a session's own row may have been written for it to be asked for: 48 hours. */
 export const QUERY_WINDOW_MS = 48 * 60 * 60 * 1000;
 
-/** The most sessions asked for, the newest first. */
+/** The most sessions asked for. */
 export const MAX_SESSIONS = 200;
 
 /**
- * The order of 1.x's sessions before they are cut to the newest 200: each
- * with a question open first, however old its last write, as a session that
- * waits writes nothing, then the newest. So 200 newer sessions never push
- * out one that needs you. Going down, SQLite puts a null `m_asked_at` last.
- * The field is named alone, as a compound question can sort by nothing else.
+ * The order of 1.x's sessions before they are cut to 200: first each whose
+ * newest message has a running call that asks, the latest question first,
+ * then the newest. So sessions that ask nothing never push one that asks out
+ * of the 200. Going down, SQLite puts a null `m_asked_at` last. The field is
+ * named alone, as a compound question can sort by nothing else.
  */
 const ASKING_FIRST = "m_asked_at DESC,";
 
@@ -564,8 +564,8 @@ const BOTH_FIELDS = [
 
 /**
  * The sessions of a database with both 1.x's tables and `session_v2`, as one
- * list: the newest 200 of the two together, those with a question open first
- * (`ASKING_FIRST`). A session in `session_v2` is left
+ * list: 200 of the two together, those of 1.x with a question open first and
+ * then the newest (`ASKING_FIRST`). A session in `session_v2` is left
  * out of `session`, whatever its row there says, so a row of `session_v2` wins
  * for an id in both, and a session OpenCode 2 archived stays out. The check
  * goes through `session_v2`'s primary key, once for each session of 1.x
