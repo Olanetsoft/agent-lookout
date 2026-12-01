@@ -260,10 +260,11 @@ function plural(count: number, one: string, many: string): string {
 /**
  * The first line: "2 need you · 3 working · 2 idle", with stale only when
  * there are any. While another machine is not read, its sessions are not
- * known, so it is named at the end, as the dashboard's header names it, and
- * with nothing waiting the line says so of the computers that are read, as
- * the hero does: "Nothing on this computer needs you · 1 working · 0 idle ·
- * devbox not connected".
+ * known, so it is named at the end by `unseenNote`: "devbox not connected",
+ * as the dashboard's header says it, or "gpu still connecting". With nothing
+ * waiting the line says so of the computers that are read, as the hero does:
+ * "Nothing on this computer needs you · 1 working · 0 idle · devbox not
+ * connected".
  */
 export function countsLine(report: StatusReport): string {
   if (!report.counted) {

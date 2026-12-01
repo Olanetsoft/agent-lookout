@@ -138,9 +138,9 @@ function needYou(count: number): string {
 /**
  * The menu's first line, which says where things stand. While another
  * computer is not read, its sessions are not known, so it names that computer
- * as the dashboard's header does, and with nothing waiting it says so of the
- * computers that are read, as the hero does: "Nothing on this computer needs
- * you · devbox not connected".
+ * by `unseenNote`, as `agent-lookout status` does, and with nothing waiting it
+ * says so of the computers that are read, as the hero does: "Nothing on this
+ * computer needs you · devbox not connected".
  */
 export function menuBarHeadline(snapshot: MenuBarSnapshot | null): string {
   if (snapshot === null) return "Looking for agents…";

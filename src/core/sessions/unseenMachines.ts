@@ -57,8 +57,12 @@ export function unseenSentence(unseen: {
 }
 
 /**
- * The same, short, as the header says it beside a count: "devbox not
- * connected", "gpu still connecting", the two joined by " · ", or null.
+ * The same, short, to go beside a count: "devbox not connected", the note the
+ * dashboard's header puts there, and "gpu still connecting", this module's
+ * own short form. The header puts no note beside its count for a machine
+ * still connecting, and names one only in its sentence, as "Connecting to gpu
+ * over SSH". The two are joined by " · ", and it is null when every machine
+ * is read.
  */
 export function unseenNote(unseen: {
   away: readonly Machine[];
