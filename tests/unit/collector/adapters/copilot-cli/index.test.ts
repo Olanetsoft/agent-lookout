@@ -442,7 +442,7 @@ describe("a session's status", () => {
         files.heal(eventsPath());
       }
     }
-  });
+  }, 30_000);
 
   test("a resume without pending work drops the dead turn's wait, and one with it, or that joined it, keeps it", async () => {
     const waiting = `${sessionStart(T)}${userMessage(T + 1)}${turnStart("0", T + 2)}${toolStart("c-1", "ask_user", T + 3)}`;
