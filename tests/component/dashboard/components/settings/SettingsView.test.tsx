@@ -260,6 +260,7 @@ test("System follows the computer's setting, and changes when it does", async ()
 test("the facts about this copy say its version and that Agent Lookout sends its data nowhere", async () => {
   const screen = await render(<SettingsView />);
   const copy = screen.getByRole("region", { name: "This copy" });
+  await yourData(screen);
 
   const rows = [...copy.element().querySelectorAll('[data-slot="fact-row"]')].map((row) => [
     row.querySelector("dt")?.textContent,
@@ -352,6 +353,19 @@ test.each(["dark", "light"] as const)(
     expect(warmPaint(screen.container)).toEqual([]);
   },
 );
+
+/** What the facts about this copy say of the person's data, as it stands. */
+const yourDataNow = (screen: Awaited<ReturnType<typeof render>>) =>
+  screen
+    .getByRole("region", { name: "This copy" })
+    .element()
+    .querySelector('[data-slot="fact-row"] + [data-slot="fact-row"] dd')?.textContent;
+
+/** What the facts about this copy say of the person's data, once every card has its answer. */
+async function yourData(screen: Awaited<ReturnType<typeof render>>) {
+  await vi.waitFor(() => expect(yourDataNow(screen)).not.toBe(""));
+  return yourDataNow(screen);
+}
 
 const notifications = (screen: Awaited<ReturnType<typeof render>>) =>
   screen.getByRole("region", { name: "Notifications" });
@@ -1608,10 +1622,7 @@ test("with email on, it says where emails go and after how long, and the facts s
     "Emails go to n…@example.com after a wait of 1 minute.",
     "Emails leave out what a waiting session is asking.",
   ]);
-  const copy = screen.getByRole("region", { name: "This copy" }).element();
-  expect(
-    copy.querySelector('[data-slot="fact-row"] + [data-slot="fact-row"] dd')?.textContent,
-  ).toBe("Sent only in the emails you set up");
+  expect(await yourData(screen)).toBe("Sent only in the emails you set up");
 });
 
 test.each<[string, Partial<EmailStatusResponse>, string[]]>([
@@ -1674,14 +1685,47 @@ test("the Email card names every event it sends an email for", async () => {
   ]);
 });
 
-test("when the app does not answer, the card says it could not be read, and claims nothing", async () => {
+test("when the app does not answer, the card says it could not be read, and the facts claim nothing", async () => {
   email = null;
   const screen = await render(<SettingsView />);
 
   expect(await emailLines(screen)).toEqual(["Whether email is set up could not be read."]);
-  const copy = screen.getByRole("region", { name: "This copy" }).element();
-  expect(copy.textContent).toContain("Agent Lookout sends it nowhere");
-  expect(copy.textContent).not.toContain("emails");
+  expect(await yourData(screen)).toBe("Where Agent Lookout sends it could not be read");
+});
+
+test("until every card has its answer, the facts say nothing of where the data goes", async () => {
+  email = EMAIL_ON;
+  webhook = WEBHOOK_ON;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Email and the webhook are on, and pull requests answer late.
+  setApiHost(async (path) => {
+    if (path === "/api/pull-requests") await held;
+    const answer =
+      path === "/api/email"
+        ? email
+        : path === "/api/webhook"
+          ? webhook
+          : path === "/api/ntfy"
+            ? ntfy
+            : path === "/api/pushover"
+              ? pushover
+              : path === "/api/pull-requests"
+                ? pullRequests
+                : SETTINGS;
+    return new Response(JSON.stringify(answer), {
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  const screen = await render(<SettingsView />);
+
+  await emailLines(screen);
+  await webhookLines(screen);
+  expect(yourDataNow(screen)).toBe("");
+  release();
+  expect(await yourData(screen)).toBe("Sent only in the emails and posts you set up");
 });
 
 test.each(["dark", "light"] as const)(
@@ -1762,13 +1806,6 @@ const WEBHOOK_ON: WebhookStatusResponse = {
   limitedUntil: null,
 };
 
-/** What the facts about this copy say of the person's data. */
-const yourData = (screen: Awaited<ReturnType<typeof render>>) =>
-  screen
-    .getByRole("region", { name: "This copy" })
-    .element()
-    .querySelector('[data-slot="fact-row"] + [data-slot="fact-row"] dd')?.textContent;
-
 test("with nothing set, the Webhook card says it is off and which setting turns it on, and only reads", async () => {
   const screen = await render(<SettingsView />);
 
@@ -1782,7 +1819,7 @@ test("with nothing set, the Webhook card says it is off and which setting turns 
   ]);
   expect(card.querySelectorAll("button, a, input")).toHaveLength(0);
   expect(webhookState(screen).getAttribute("aria-live")).toBe("polite");
-  expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+  expect(await yourData(screen)).toBe("Agent Lookout sends it nowhere");
 });
 
 test("a webhook setting that is wrong is named, with what to do", async () => {
@@ -1807,7 +1844,7 @@ test("with the webhook on, it names the host and when, and the facts say posts l
     "Posts go to hooks.slack.com after a wait of 1 minute.",
     "Posts leave out what a waiting session is asking.",
   ]);
-  expect(yourData(screen)).toBe("Sent only in the webhook posts you set up");
+  expect(await yourData(screen)).toBe("Sent only in the webhook posts you set up");
 });
 
 test("with email and the webhook both on, the facts name both", async () => {
@@ -1820,7 +1857,7 @@ test("with email and the webhook both on, the facts name both", async () => {
     "Posts leave out what a waiting session is asking.",
   ]);
   await emailLines(screen);
-  expect(yourData(screen)).toBe("Sent only in the emails and posts you set up");
+  expect(await yourData(screen)).toBe("Sent only in the emails and posts you set up");
 });
 
 test.each<[string, Partial<WebhookStatusResponse>, string[]]>([
@@ -1863,12 +1900,12 @@ test.each<[string, Partial<WebhookStatusResponse>, string[]]>([
   ]);
 });
 
-test("when the app does not answer about the webhook, the card says it could not be read, and claims nothing", async () => {
+test("when the app does not answer about the webhook, the card says it could not be read, and the facts claim nothing", async () => {
   webhook = null;
   const screen = await render(<SettingsView />);
 
   expect(await webhookLines(screen)).toEqual(["Whether the webhook is set up could not be read."]);
-  expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+  expect(await yourData(screen)).toBe("Where Agent Lookout sends it could not be read");
 });
 
 test.each(["dark", "light"] as const)(
@@ -1966,7 +2003,7 @@ test("with nothing set, the Pull requests card says they are off and which setti
   expect(card.querySelectorAll("button, a, input")).toHaveLength(0);
   expect(pullRequestsState(screen).getAttribute("aria-live")).toBe("polite");
   expect(asked).toContain("/api/pull-requests");
-  expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+  expect(await yourData(screen)).toBe("Agent Lookout sends it nowhere");
 });
 
 test("with them on, it says where they show, what goes to GitHub and when gh was last asked, and the facts say names go to GitHub", async () => {
@@ -1979,7 +2016,7 @@ test("with them on, it says where they show, what goes to GitHub and when gh was
     SENT_TO_GITHUB,
     "Last checked at 14:02.",
   ]);
-  expect(yourData(screen)).toBe(
+  expect(await yourData(screen)).toBe(
     "Sent only as repository and branch names and pull request numbers, to GitHub through gh",
   );
   // gh is in the mono wherever the card and the facts name it.
@@ -2005,7 +2042,7 @@ test("with them and email on, the facts name both", async () => {
   const screen = await render(<SettingsView />);
   await pullRequestsLines(screen);
   await emailLines(screen);
-  expect(yourData(screen)).toBe(
+  expect(await yourData(screen)).toBe(
     "Sent only in the emails you set up, and repository and branch names and pull request numbers to GitHub",
   );
 });
@@ -2035,7 +2072,7 @@ test.each<[string, Partial<PullRequestsStatusResponse>]>([
     expect(
       [...card.querySelectorAll('[data-slot="fact"]')].map((fact) => fact.textContent),
     ).toContain("gh auth login");
-    expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+    expect(await yourData(screen)).toBe("Agent Lookout sends it nowhere");
     expect(warmPaint(screen.container)).toEqual([]);
   },
 );
@@ -2056,7 +2093,7 @@ test("when the last check did not work, the card says so in a note, and still sa
   ]);
   const card = screen.getByRole("region", { name: "Pull requests" }).element();
   expect(card.querySelector('[data-slot="callout"]')).not.toBeNull();
-  expect(yourData(screen)).toBe(
+  expect(await yourData(screen)).toBe(
     "Sent only as repository and branch names and pull request numbers, to GitHub through gh",
   );
   expect(warmPaint(screen.container)).toEqual([]);
@@ -2076,14 +2113,14 @@ test("a setting that is wrong is named on the Pull requests card, with what to d
   ]);
 });
 
-test("when the app does not answer about pull requests, the card says it could not be read, and claims nothing", async () => {
+test("when the app does not answer about pull requests, the card says it could not be read, and the facts claim nothing", async () => {
   pullRequests = null;
   const screen = await render(<SettingsView />);
 
   expect(await pullRequestsLines(screen)).toEqual([
     "Whether pull requests are shown could not be read.",
   ]);
-  expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+  expect(await yourData(screen)).toBe("Where Agent Lookout sends it could not be read");
 });
 
 /** The line that says whether a push channel is set up. */
@@ -2146,7 +2183,7 @@ test("with nothing set, the ntfy and Pushover cards say each is off and what tur
         .querySelectorAll('[data-slot="fact"]'),
     ].map((fact) => fact.textContent),
   ).toEqual(["AGENT_LOOKOUT_PUSHOVER_TOKEN", "AGENT_LOOKOUT_PUSHOVER_USER"]);
-  expect(yourData(screen)).toBe("Agent Lookout sends it nowhere");
+  expect(await yourData(screen)).toBe("Agent Lookout sends it nowhere");
 });
 
 test("a push setting that is wrong is named, with what to do, and there is no button", async () => {
@@ -2180,7 +2217,7 @@ test("with ntfy on, the card names the host, says whether a token guards the top
   ]);
   const card = screen.getByRole("region", { name: "ntfy" });
   await expect.element(card.getByRole("button", { name: "Send a test" })).toBeVisible();
-  expect(yourData(screen)).toBe("Sent only in the pushes you set up");
+  expect(await yourData(screen)).toBe("Sent only in the pushes you set up");
 });
 
 test("with Pushover on, and email and the webhook too, the card offers Send a test and the facts name all three", async () => {
@@ -2204,7 +2241,7 @@ test("with Pushover on, and email and the webhook too, the card offers Send a te
   expect(
     screen.getByRole("region", { name: "ntfy" }).element().querySelectorAll("button"),
   ).toHaveLength(0);
-  expect(yourData(screen)).toBe("Sent only in the emails, posts and pushes you set up");
+  expect(await yourData(screen)).toBe("Sent only in the emails, posts and pushes you set up");
 });
 
 test("Send a test asks the app once for that channel, says it is sending, then when the test went, and keeps its focus", async () => {

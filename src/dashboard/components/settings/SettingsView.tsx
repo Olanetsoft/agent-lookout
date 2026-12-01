@@ -450,33 +450,57 @@ function listOf(parts: readonly string[]): string {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-/** Which ways of sending something off this computer are on. */
+/**
+ * Whether one way of sending something off this computer is on, as the app
+ * last answered: null before its answer, "unknown" when it gave none.
+ */
+type Sends = boolean | "unknown" | null;
+
+function sendsBy<Status>(
+  reading: OutboundStatusReading<Status> | null,
+  on: (status: Status) => boolean,
+): Sends {
+  if (reading === null) return null;
+  return reading.status === "unknown" ? "unknown" : on(reading.status);
+}
+
+/** Each way of sending something off this computer, and whether it is on. */
 interface Sending {
-  emailing: boolean;
-  posting: boolean;
-  pushing: boolean;
+  emailing: Sends;
+  posting: Sends;
+  pushingNtfy: Sends;
+  pushingPushover: Sends;
+  /** Whether gh is asked for pull requests. */
+  askingGh: Sends;
 }
 
 /**
  * Where the person's data goes, as the facts about this copy say it. While gh
  * is asked for pull requests, the names of repositories and branches, and the
  * numbers of pull requests checked out, go to GitHub through it. While gh is
- * missing or signed out nothing goes, and the words say so.
+ * missing or signed out nothing goes, and the words say so. Null until every
+ * way has an answer, as the cards say nothing before theirs, and when one could
+ * not be read the words say so, not that nothing goes.
  */
-function whereDataGoes({ emailing, posting, pushing }: Sending, pullRequests: boolean): string {
+function whereDataGoes(sending: Sending): string | null {
+  const known = Object.values(sending);
+  if (known.includes(null)) return null;
+  if (known.includes("unknown")) return "Where Agent Lookout sends it could not be read";
+  const { emailing, posting, pushingNtfy, pushingPushover, askingGh } = sending;
+  const pushing = pushingNtfy === true || pushingPushover === true;
   const kinds = [
-    ...(emailing ? ["emails"] : []),
-    ...(posting ? ["posts"] : []),
+    ...(emailing === true ? ["emails"] : []),
+    ...(posting === true ? ["posts"] : []),
     ...(pushing ? ["pushes"] : []),
   ];
   // A post alone is named as the webhook's, so it is not taken for something else.
   const sent =
     kinds.length === 0
       ? null
-      : kinds.length === 1 && posting
+      : kinds.length === 1 && posting === true
         ? "the webhook posts you set up"
         : `the ${listOf(kinds)} you set up`;
-  if (pullRequests) {
+  if (askingGh === true) {
     return sent === null
       ? "Sent only as repository and branch names and pull request numbers, to GitHub through gh"
       : `Sent only in ${sent}, and repository and branch names and pull request numbers to GitHub`;
@@ -544,14 +568,16 @@ export function SettingsView({
   // Emails, webhook posts and pushes are the only things Agent Lookout sends
   // off this computer, and only once set up, with the names gh sends GitHub
   // for pull requests, once those are on and gh can be asked.
-  const pushingNtfy = typeof ntfy?.status === "object" && ntfy.status.on;
-  const pushingPushover = typeof pushover?.status === "object" && pushover.status.on;
   const sending: Sending = {
-    emailing: typeof email?.status === "object" && email.status.on,
-    posting: typeof webhook?.status === "object" && webhook.status.on,
-    pushing: pushingNtfy || pushingPushover,
+    emailing: sendsBy(email, (status) => status.on),
+    posting: sendsBy(webhook, (status) => status.on),
+    pushingNtfy: sendsBy(ntfy, (status) => status.on),
+    pushingPushover: sendsBy(pushover, (status) => status.on),
+    askingGh: sendsBy(pullRequests, asksGitHub),
   };
-  const askingGh = typeof pullRequests?.status === "object" && asksGitHub(pullRequests.status);
+  const pushingNtfy = sending.pushingNtfy === true;
+  const pushingPushover = sending.pushingPushover === true;
+  const dataGoes = whereDataGoes(sending);
   const clock = now ?? ticking;
 
   return (
@@ -630,7 +656,7 @@ export function SettingsView({
               v{__APP_VERSION__}
             </FactRow>
             <FactRow label='Your data'>
-              <FactText>{whereDataGoes(sending, askingGh)}</FactText>
+              {dataGoes !== null && <FactText>{dataGoes}</FactText>}
             </FactRow>
           </FactList>
         </SectionCard>
