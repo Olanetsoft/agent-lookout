@@ -559,12 +559,14 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  test("a line of (( or ${ many times over is read in good time", () => {
+  test("a line of ((, ${, $[ or case many times over is read in good time", () => {
     const started = performance.now();
     expect(matches("git push --force:*", `${"((".repeat(2_000)}git push --force`)).toBe(true);
     expect(matches("git push --force:*", `${"$((".repeat(1_300)}git push --force`)).toBe(true);
     expect(matches("git push --force:*", "$(( ${ ))".repeat(450))).toBe(false);
     expect(matches("git push --force:*", '"${'.repeat(1_300))).toBe(false);
+    expect(matches("git push --force:*", "$[ ".repeat(1_300))).toBe(false);
+    expect(matches("git push --force:*", "$(( $(case x in ".repeat(500))).toBe(false);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
