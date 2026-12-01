@@ -1355,8 +1355,9 @@ function zshPastPart(
  * begins a clause and a group's braces are passed over. A line with a `${ }`, arithmetic or
  * a subscript, or a `$( )` that bash ends where this reading would not or
  * inside a comment or a here-document's lines, which zsh may read
- * otherwise than bash, is read again as zsh reads it,
- * and the commands of both readings are kept (`zshPastPart`). A word with
+ * otherwise than bash, is read again as zsh reads it, past the `${` of a
+ * `${ }` it finds no end to, and the commands of both readings are kept
+ * (`zshPastPart`). A word with
  * a space in it, after a program that runs another, as in `bash -c '…'`, is
  * read as a line of its own too, with the substitutions in it already read
  * left out (`READ_ALREADY`), up to `MOST_READINGS_INSIDE` such words one
@@ -1611,6 +1612,13 @@ function readAs(command: string, shell: Shell): Reading {
       shell === "bash"
         ? pastPart(command, at + 2, "}", limit, ends)
         : zshPastPart(command, at + 2, zshPart("}", frame.quoted || inArithmetic()), limit, ends);
+    if (end === -1 && shell === "zsh") {
+      // zsh runs no part of a line in which a `${ }` does not end, so what follows its `${` is
+      // read on, in case it ends where `zshPastPart` does not find.
+      add("${");
+      at += 2;
+      return;
+    }
     const past = end === -1 ? limit : end;
     const to = inArithmetic() ? Math.min(past, frame.arithmeticTo) : past;
     add(command.slice(at, to));

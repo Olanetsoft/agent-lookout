@@ -516,6 +516,15 @@ describe("every command in a line, read a second time as the shell reads it", ()
     expect(() => shellCommandWords("${B:-$( ((".repeat(3000))).not.toThrow();
   });
 
+  test("where zsh would find no end to a ${ }, the zsh reading reads on past its ${", () => {
+    // zsh runs this one, and bash does not.
+    expect(
+      shellCommandWords(
+        '${B:-$(("\n<(;;))#") # #"#\nx)) $[(#<<E)]esac}\nFOO=\'a b\' git push --force',
+      ),
+    ).toContainEqual(["git", "push", "--force"]);
+  });
+
   test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
     for (const command of [
       'echo "${B:-it\'s}"; FOO="a b" git push --force',
