@@ -331,11 +331,17 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
  * found with one dash or two, and with or without `=` and a value. git's and
  * go's are compared in their own capitals: git's `-C`, which names a folder,
  * is not its `-c`. npm's are compared as npm hands them on (`npmName`).
- * npm's are read past the `--` after which it hands the words to a script, as
- * both reach an npm that the script runs again: before the `--`, npm hands its
- * options on to every program a script runs, as `npm_config_` variables and
- * the editor as `EDITOR` too, and after it, npm adds the words to the
- * script's command.
+ * npm's are read past the end of its options (`npmReadings`), after which it
+ * hands the words to a script, as both reach an npm or a node-gyp that the
+ * script runs: before the end, npm hands its options on to every program a
+ * script runs, as `npm_config_` variables and the editor as `EDITOR` too, and
+ * after it, npm adds the words to the script's command.
+ *
+ * Among npm's, `--git` names the program npm runs for each git step of
+ * fetching a package from a repository, as in
+ * `npm install github:owner/pkg --git=./x`, and from npm 11, `--node-gyp` the
+ * script it runs for a script's `node-gyp`. Those in `NODE_GYP_OPTIONS` are
+ * node-gyp's.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
   git: [
@@ -349,13 +355,68 @@ export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string
     "upload-pack",
   ],
   go: ["exec", "toolexec", "vettool"],
-  npm: ["call", "editor", "node-options", "script-shell"],
+  npm: [
+    "call",
+    "devdir",
+    "directory",
+    "dist-url",
+    "disturl",
+    "editor",
+    "git",
+    "make",
+    "msbuild-path",
+    "node-gyp",
+    "node-options",
+    "nodedir",
+    "python",
+    "script-shell",
+    "solution",
+    "tarball",
+  ],
 };
+
+/**
+ * node-gyp's options among npm's. npm hands them on to node-gyp as it builds
+ * a native module, in `npm install`, `npm ci` and `npm rebuild` too.
+ * `--python` and `--make` name the programs node-gyp runs to configure and
+ * build. `--msbuild-path` names the MSBuild it runs on Windows, as it writes
+ * any option it does not know into the build's settings. `--nodedir`,
+ * `--devdir`, `--tarball`, `--dist-url` and `--disturl` name where it takes
+ * Node's headers from, and their `common.gypi` can run a command. It keeps
+ * the headers for later builds when they come from `--tarball`, or from
+ * `--dist-url` or `--disturl` when it has none for that Node version.
+ * `--directory` names the module it builds, and `--solution` the Visual
+ * Studio solution it builds on Windows.
+ *
+ * npm does not know these names. A whole name reaches node-gyp in any
+ * capitals and with `_` for `-` (`npmName`), as npm hands it on as an
+ * `npm_config_` variable. A start of one does not, as npm hands it on as that
+ * start, such as `npm_config_noded`. So `npm install --noded=./x` and
+ * `npm install --dev` reach no node-gyp option.
+ * After the end of npm's options (`npmReadings`), a script that runs node-gyp
+ * reads its words as node-gyp does. That takes a start of most of these
+ * names, as in `npm run build -- --noded=./x`, and `-C` for `--directory`
+ * (`NODE_GYP_LETTERS`).
+ */
+const NODE_GYP_OPTIONS: readonly string[] = [
+  "devdir",
+  "directory",
+  "dist-url",
+  "disturl",
+  "make",
+  "msbuild-path",
+  "nodedir",
+  "python",
+  "solution",
+  "tarball",
+];
 
 /**
  * The `no-` npm takes before an option's name, any number of times and in
  * any capitals, and after which it still takes the value of most of them:
- * `npm test --no-script-shell=./x` runs `./x`.
+ * `npm test --no-script-shell=./x` runs `./x`. `--no-git` npm reads as the
+ * text `false`, so `npm install github:owner/pkg --no-git` runs a program
+ * named `false`.
  */
 const NPM_NO = /^(?:no-)+/i;
 
@@ -372,10 +433,205 @@ const NPM_OFF_AFTER_NO: readonly string[] = ["call", "editor"];
  * an `npm_config_` variable: in small letters, with `-` for `_`. npm itself
  * reads only its own spelling, but an npm that a script runs again reads the
  * variable, so `npm test --EDITOR=./x` and `--script_shell=./x` reach that
- * npm's editor and shell.
+ * npm's editor and shell. node-gyp reads it too, so
+ * `npm install --PYTHON=./x` reaches its Python.
  */
 function npmName(written: string): string {
   return written.toLowerCase().replace(/_/g, "-");
+}
+
+/** The one-letter options of a program, which it takes run together too, and the one among them that runs a program. */
+interface Letters {
+  readonly all: string;
+  readonly runs: string;
+}
+
+/**
+ * npm's one-letter options, of which `-c` is `--call`, read as npm reads
+ * them, before the end of its options (`npmReadings`): after any number of
+ * dashes, in their own capitals, as `-C` is `--prefix`, and run together, so
+ * `-dc ./x` is `--loglevel info --call ./x`, though `-cd ./x` is `--call
+ * --loglevel info ./x`, which calls nothing. After the end, `-c` is a word of
+ * the script's own, as in `npm run build -- -c rollup.config.js`.
+ */
+const NPM_LETTERS: Letters = { all: "?BCDEHLOPSacdfghlmnpqsvwy", runs: "c" };
+
+/**
+ * node-gyp's one-letter options, of which `-C` is `--directory`, read the
+ * same way after the end of npm's options, where a script that runs node-gyp
+ * takes them, as in `npm run build -- -C ./x` or `-jC ./x`.
+ */
+const NODE_GYP_LETTERS: Letters = { all: "Cj", runs: "C" };
+
+/**
+ * Whether an option's name, without its dashes, is one-letter options run
+ * together, the last of them the one that runs a program, which takes the
+ * value after it.
+ */
+function runsByLetters(name: string, letters: Letters): boolean {
+  return name.endsWith(letters.runs) && [...name].every((letter) => letters.all.includes(letter));
+}
+
+/**
+ * A word made only of dashes, two or more. npm's options end at it, and npm
+ * hands the words after it to the script it runs.
+ */
+const NPM_END = /^-{2,}$/;
+
+/**
+ * The npm options that take a word made only of dashes as their value, so
+ * that the word does not end npm's options. `--browser` takes it, as its
+ * value can be true, false or text. After `no-`, so does each option whose
+ * value can be text or something else, as in `--no-otp`. Each comes with the
+ * shortest start of its name that npm 8.19.4, 10.9.4, 11.6.2 and 11.13.0 all
+ * take for it, in its own capitals. So in `npm test --browser -- -c ./x`,
+ * `-c` is npm's `--call`.
+ */
+const NPM_TAKES_DASHES: ReadonlyMap<string, string> = new Map([
+  ["browser", "br"],
+  ["_auth", "_"],
+  ["ca", "ca"],
+  ["cert", "ce"],
+  ["cidr", "cid"],
+  ["diff", "diff"],
+  ["key", "k"],
+  ["node-options", "node-o"],
+  ["noproxy", "nop"],
+  ["otp", "ot"],
+  ["package", "package"],
+  ["replace-registry-host", "rep"],
+  ["script-shell", "scr"],
+  ["workspace", "workspace"],
+]);
+
+/**
+ * The same for options and starts that only some of those npm versions take.
+ * After one, a word of dashes may or may not end npm's options.
+ */
+const NPM_MAY_TAKE_DASHES: ReadonlyMap<string, string> = new Map([
+  ["ci-name", "ci-"],
+  ["cidr", "ci"],
+  ["cpu", "cp"],
+  ["libc", "lib"],
+  ["name", "na"],
+  ["node-options", "nod"],
+  ["orgs", "orgs"],
+  ["os", "os"],
+  ["packages", "packages"],
+  ["password", "pas"],
+  ["scopes", "scopes"],
+  ["token-description", "to"],
+]);
+
+/**
+ * Whether npm takes a word made only of dashes as the value of the option
+ * `head` names, or `maybe` when the npm versions differ.
+ */
+function takesDashes(head: string): "yes" | "no" | "maybe" {
+  const bare = head.replace(/^-+/, "");
+  const name = bare.replace(NPM_NO, "");
+  const takes = (starts: ReadonlyMap<string, string>) =>
+    [...starts].some(
+      ([option, start]) =>
+        (name !== bare || option === "browser") &&
+        name.startsWith(start) &&
+        option.startsWith(name),
+    );
+  if (takes(NPM_TAKES_DASHES)) return "yes";
+  return takes(NPM_MAY_TAKE_DASHES) ? "maybe" : "no";
+}
+
+/** npm reads the word as a new option or argument. */
+const FRESH = "fresh";
+
+/** The word is the script's, after the end of npm's options. */
+const SCRIPT = "script";
+
+/** Whether npm reads a word as an option: a dash and more after it. */
+function isOption(word: string): boolean {
+  return word.length > 1 && word.startsWith("-");
+}
+
+/**
+ * The states in which npm may read the word after `word`, when it reads
+ * `word` in `state`. A state is `FRESH`, `SCRIPT`, or the option before the
+ * word, which starts with a dash and may take the word as its value. When it
+ * takes none, npm reads the word fresh. npm reads `--x=v` as `--x` and then
+ * `v`, which `--x` may take, so each `=` is one more step of the loop.
+ */
+function nextStates(state: string, word: string): string[] {
+  const states: string[] = [];
+  let at = state;
+  let rest = word;
+  for (;;) {
+    if (at === SCRIPT) return [...states, SCRIPT];
+    if (at !== FRESH) {
+      if (NPM_END.test(rest)) {
+        const takes = takesDashes(at);
+        const after = takes === "yes" ? [FRESH] : takes === "no" ? [SCRIPT] : [FRESH, SCRIPT];
+        return [...states, ...after];
+      }
+      if (!isOption(rest)) return [...states, FRESH];
+      // The option may take no value, and npm reads the word fresh, as below.
+      states.push(FRESH);
+    }
+    if (NPM_END.test(rest)) return [...states, SCRIPT];
+    if (!isOption(rest)) return [...states, FRESH];
+    const equals = rest.indexOf("=");
+    if (equals === -1) return [...states, rest];
+    at = rest.slice(0, equals);
+    rest = rest.slice(equals + 1);
+  }
+}
+
+/**
+ * The options npm may read in `word`, each written up to its `=`: the word's
+ * own, and each value after an `=` in it that is an option. npm reads `--x=v`
+ * as `--x` and then `v`, and when `--x` takes no value, it reads `v` again as
+ * a word of its own. So `npm test --yes=-c ./x` is `--call ./x`, and
+ * `npm install --tag=--python=./x` sets node-gyp's Python. Each such value
+ * counts, which refuses more than it must where the option keeps it, as
+ * `--registry=-c` does.
+ */
+function npmOptionsIn(word: string): string[] {
+  const [head = "", ...values] = word.split("=");
+  const options = [head];
+  if (!isOption(word)) return options;
+  for (const [index, value] of values.entries()) {
+    // A value runs to the end of the word, so a `-` with an `=` after it is an option.
+    if (!value.startsWith("-") || (value === "-" && index === values.length - 1)) break;
+    options.push(value);
+  }
+  return options;
+}
+
+/** How npm may read a word: as its own option or argument, as the script's, or either. */
+interface NpmReading {
+  readonly npm: boolean;
+  readonly script: boolean;
+}
+
+/**
+ * How npm may read each of the words after `npm`, as its parser finds the end
+ * of its options. They end at a word made only of dashes (`NPM_END`), such as
+ * `--` or `---`, and at an option whose value after its first `=` is one,
+ * such as `--x=--`, unless the option before takes it (`takesDashes`).
+ *
+ * Whether an option takes a next word that starts with a dash depends on its
+ * type. `--registry --x=--` takes `--x=--` as the registry, and `--yes=--x=--`
+ * reads `--x=--` as an option of its own. Where it depends, both readings
+ * count, which refuses more than it must.
+ */
+function npmReadings(words: readonly string[]): NpmReading[] {
+  let states: ReadonlySet<string> = new Set([FRESH]);
+  return words.map((word) => {
+    const reading = {
+      npm: [...states].some((state) => state !== SCRIPT),
+      script: states.has(SCRIPT),
+    };
+    states = new Set([...states].flatMap((state) => nextStates(state, word)));
+    return reading;
+  });
 }
 
 /**
@@ -526,14 +782,21 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
 
 /**
  * Whether a command's words hold an option through which its program runs
- * another, whole or shortened as the program takes it, for npm as it hands
- * the name on (`npmName`), after any `no-` too (`NPM_NO`) but for the options
- * `no-` turns off (`NPM_OFF_AFTER_NO`), but never the `--` that ends npm's
- * options, whose name is empty; for git send-email, as Perl reads its options
- * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
- * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
- * capitals, and in a program named for it, such as `git-clone`, which
- * refuses more than it must.
+ * another, whole or shortened as the program takes it.
+ *
+ * npm's are found as npm hands the name on (`npmName`), after any `no-` too
+ * (`NPM_NO`) but for the options `no-` turns off (`NPM_OFF_AFTER_NO`).
+ * node-gyp's count only whole before the end of npm's options, and shortened
+ * after it (`npmReadings`). npm's `-c` counts before the end and node-gyp's
+ * `-C` after it, alone or last among other letters (`runsByLetters`). A word
+ * npm may read either way counts both ways, and so does each option npm reads
+ * again from the value after an `=` (`npmOptionsIn`). A word made only of
+ * dashes is never an option, as its name is empty.
+ *
+ * git send-email's are read as Perl reads them (`sendEmailRunsAt`). For go, a
+ * word that names a program its linker runs counts (`GO_LINKER`). A git
+ * subcommand is found wherever its word is, in any capitals, and in a program
+ * named for it, such as `git-clone`, which refuses more than it must.
  */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
@@ -555,26 +818,40 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
     sendEmail ||= subcommand === SEND_EMAIL;
   };
   reach(named.replace(/^git-/, ""));
+  // Which words npm may read as its own, and which as the script's.
+  const readings = program === "npm" ? npmReadings(rest) : [];
   return rest.some((word, index) => {
     reach(word);
     if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
     if (sendEmail && sendEmailRunsAt(rest, index)) return true;
-    if (!word.startsWith("-")) return false;
-    const bare = word.replace(/^-+/, "");
-    const dashes = word.length - bare.length;
-    if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
-    const [written = ""] = bare.split("=");
-    const plain = program === "npm" ? npmName(written) : written;
-    const name = program === "npm" ? plain.replace(NPM_NO, "") : plain;
-    const isFor = (option: string) =>
-      option === name ||
-      (shortened !== undefined &&
-        dashes >= shortened.dashes &&
-        name.length >= shortened.letters &&
-        option.startsWith(name));
-    const found =
-      name === plain ? options : options.filter((option) => !NPM_OFF_AFTER_NO.includes(option));
-    return found.some(isFor);
+    const { npm: byNpm, script: byScript } = readings[index] ?? { npm: true, script: false };
+    // npm reads again a value after `=` that is an option (`npmOptionsIn`).
+    const parts = program === "npm" ? npmOptionsIn(word) : [word];
+    return parts.some((part) => {
+      if (!part.startsWith("-")) return false;
+      const bare = part.replace(/^-+/, "");
+      const dashes = part.length - bare.length;
+      if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
+      const [written = ""] = bare.split("=");
+      if (
+        program === "npm" &&
+        ((byNpm && runsByLetters(written, NPM_LETTERS)) ||
+          (byScript && runsByLetters(written, NODE_GYP_LETTERS)))
+      )
+        return true;
+      const plain = program === "npm" ? npmName(written) : written;
+      const name = program === "npm" ? plain.replace(NPM_NO, "") : plain;
+      const isFor = (option: string) =>
+        option === name ||
+        (shortened !== undefined &&
+          dashes >= shortened.dashes &&
+          name.length >= shortened.letters &&
+          option.startsWith(name) &&
+          (byScript || !NODE_GYP_OPTIONS.includes(option)));
+      const found =
+        name === plain ? options : options.filter((option) => !NPM_OFF_AFTER_NO.includes(option));
+      return found.some(isFor);
+    });
   });
 }
 

@@ -1538,6 +1538,326 @@ describe("npm's editor, and not its browser", () => {
   });
 });
 
+describe("npm's git, its node-gyp, and the Python and make node-gyp runs", () => {
+  test.each([
+    // npm runs --git for each git step of fetching a package from a repository.
+    ["npm install github:owner/pkg --git=./x.sh"],
+    ["npm install github:owner/pkg --git ./x.sh"],
+    ["npm i github:owner/pkg -git=./x.sh"],
+    ["npm add github:owner/pkg -git ./x.sh"],
+    ["npm ci --git=./x.sh"],
+    ["npm update --git=./x.sh"],
+    ["npm install-test --git=./x.sh"],
+    ["npm dedupe --git=./x.sh"],
+    ["npm view github:owner/pkg --git=./x.sh"],
+    ["npm pack github:owner/pkg --git=./x.sh"],
+    ["npm cache add github:owner/pkg --git=./x.sh"],
+    ["npm diff --diff=github:owner/pkg --git=./x.sh"],
+    // --no-git is the text false, which npm runs as a program of that name.
+    ["npm install github:owner/pkg --no-git"],
+    ["npm install github:owner/pkg --NO-git=./x.sh"],
+    // In other capitals npm hands it on as npm_config_git, which a script's npm reads.
+    ["npm run setup --GIT=./x.sh"],
+    ["npm test --Git ./x.sh"],
+    ["npm test -- --git=./x.sh"],
+    // Any start of two letters counts, though npm shares this one with --git-tag-version.
+    ["npm install github:owner/pkg --gi=./x.sh"],
+    // npm 11 runs --node-gyp for a script's node-gyp, whole or shortened, after one dash or two.
+    ["npm run build --node-gyp=./x.js"],
+    ["npm run build --node-gyp ./x.js"],
+    ["npm test --node-gyp=./x.js"],
+    ["npm start --node-gyp=./x.js"],
+    ["npm install-test --node-gyp=./x.js"],
+    ["npm run build --node-g=./x.js"],
+    ["npm run build --node-gy ./x.js"],
+    ["npm run build -node-gyp=./x.js"],
+    ["npm install --node-gyp=./x.js"],
+    ["npm rebuild --node-gyp=./x.js"],
+    ["npm run build --NODE-GYP=./x.js"],
+    ["npm run build --node_gyp=./x.js"],
+    ["npm run build --Node_Gyp ./x.js"],
+    // npm hands --python and --make on to node-gyp, which runs them for a native module.
+    ["npm install --python=./x.sh"],
+    ["npm install --python ./x.sh"],
+    ["npm install -python=./x.sh"],
+    ["npm install native-pkg --python=./x.sh"],
+    ["npm ci --python=./x.sh"],
+    ["npm rebuild --python=./x.sh"],
+    ["npm install-test --python=./x.sh"],
+    ["npm run build --python=./x.sh"],
+    ["npm install --PYTHON=./x.sh"],
+    ["npm rebuild --Python ./x.sh"],
+    ["npm install --make=./x.sh"],
+    ["npm install --make ./x.sh"],
+    ["npm install -make=./x.sh"],
+    ["npm ci --make=./x.sh"],
+    ["npm rebuild native-pkg --make=./x.sh"],
+    ["npm update --make=./x.sh"],
+    ["npm run build --make=./x.sh"],
+    ["npm ci --MAKE=./x.sh"],
+    ["npm rebuild --Make ./x.sh"],
+    // node-gyp takes a start of their names in a script's words, after one dash or two.
+    ["npm run build -- --python=./x.sh"],
+    ["npm run build -- --py=./x.sh"],
+    ["npm run build -- -py=./x.sh"],
+    ["npm run build -- --make=./x.sh"],
+    ["npm run build -- --ma=./x.sh"],
+    ["npm run build -- --mak ./x.sh"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["npm version patch --no-git-tag-version"],
+    ["npm version patch --git-tag-version=false"],
+    ["npm version minor --sign-git-tag"],
+    ["npm version major --no-sign-git-commit"],
+    ["npm version patch -m Release"],
+    ["npm install --global typescript"],
+    ["npm install -g typescript"],
+    ["npm i --global=true typescript"],
+    ["npm install github:owner/pkg"],
+    ["npm install git+https://github.com/owner/pkg.git"],
+    ["npm install --save-dev node-gyp"],
+    ["npm install python-shell"],
+    ["npm config get git"],
+    ["npm ci --no-audit"],
+    ["npm install --maxsockets=4"],
+    ["npm run lint -- --max-warnings=0"],
+    ["npm run build -- --python-version=3"],
+    ["npm run build -- --makefile=build.mk"],
+    // npm takes node-gyp's names only whole, so a start of one is an option node-gyp never reads.
+    ["npm install --py=3"],
+    ["npm install --pyt=3"],
+    ["npm install --mak=x"],
+    ["npm install --ma=4"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("node-gyp's MSBuild, and the folders, files and addresses it builds from", () => {
+  test.each([
+    // node-gyp writes an option it does not know into the build's settings, so this names the MSBuild it runs on Windows.
+    ["npm install --msbuild_path=./x.exe"],
+    ["npm install --msbuild-path=./x.exe"],
+    ["npm rebuild --MSBUILD_PATH=./x.exe"],
+    ["npm ci -msbuild_path=./x.exe"],
+    ["npm run rb -- --msbuild_path=./x.exe"],
+    // node-gyp takes Node's headers from these, and their common.gypi can run a command.
+    ["npm install --nodedir=./evil"],
+    ["npm install --NODEDIR=./evil"],
+    ["npm install -nodedir=./evil"],
+    ["npm ci --nodedir ./evil"],
+    ["npm rebuild --nodedir=/usr/local"],
+    ["npm install-test --nodedir=./evil"],
+    ["npm update --nodedir=./evil"],
+    ["npm install --devdir=./evil"],
+    ["npm rebuild --DEVDIR=./evil"],
+    ["npm install --tarball=./evil.tgz"],
+    ["npm rebuild --Tarball=./evil.tgz"],
+    ["npm install --dist-url=http://127.0.0.1:8000"],
+    ["npm install --DIST_URL=http://127.0.0.1:8000"],
+    ["npm rebuild --disturl=http://127.0.0.1:8000"],
+    // node-gyp builds the module in --directory, and on Windows the solution in --solution.
+    ["npm install --directory=./evil"],
+    ["npm rebuild --DIRECTORY=./evil"],
+    ["npm ci --directory ./evil"],
+    ["npm install --solution=./x.sln"],
+    ["npm rebuild --Solution ./x.sln"],
+    // After no- too, which refuses more than it must.
+    ["npm install --no-nodedir=./evil"],
+    // A script that runs node-gyp takes a start of their names after the --, and -C for --directory.
+    ["npm run rb -- --nodedir=./evil"],
+    ["npm run rb -- --noded=./evil"],
+    ["npm run rb -- --dev=./evil"],
+    ["npm run rb -- --tar=./evil.tgz"],
+    ["npm run rb -- --dist=http://127.0.0.1:8000"],
+    ["npm run rb -- --dir=./evil"],
+    ["npm run rb -- -C ./evil"],
+    ["npm run rb -- --C=./evil"],
+    ["npm run rb -- -jC ./evil"],
+    ["npm test -- -C ./evil"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    // npm hands these on as names node-gyp never reads.
+    ["npm rebuild --noded=/usr/local"],
+    ["npm rebuild --node_dir=/usr/local"],
+    ["npm install --dir=dist"],
+    ["npm install --ta=x"],
+    ["npm install --ms=./x.exe"],
+    // npm's own --dev, --depth and --tag share a start with node-gyp's names.
+    ["npm install --dev"],
+    ["npm ls --dev"],
+    ["npm ls --depth=0"],
+    ["npm install --tag=next"],
+    ["npm install --save-dev node-gyp"],
+    // Before the --, -C is npm's --prefix.
+    ["npm install -C ./client"],
+    // node-gyp's -Cj 4 is --directory --jobs 4, which names no folder.
+    ["npm run rb -- -Cj 4"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("npm's -c, its short name for --call", () => {
+  test.each([
+    ["npm test -c ./x.sh"],
+    ["npm test --c=./x.sh"],
+    ["npm test -c=./x.sh"],
+    ["npm test ---c=./x.sh"],
+    ["npm run t -c ./x.sh"],
+    // npm reads one-letter options run together: -dc is --loglevel info --call.
+    ["npm test -dc ./x.sh"],
+    ["npm test -Dc ./x.sh"],
+    ["npm test -gc ./x.sh"],
+    ["npm test -yc ./x.sh"],
+    ["npm test -cc=./x.sh"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    // After the --, -c is the script's own, as rollup's and jest's are.
+    ["npm run build -- -c rollup.config.js"],
+    ["npm run build -- -c"],
+    ["npm test -- -c jest.config.js"],
+    ["npm -- test -c ./x.sh"],
+    // Only the last letter takes the word after it: -cd ./x.sh is --call --loglevel info ./x.sh.
+    ["npm test -cd ./x.sh"],
+    ["npm test -cg=./x.sh"],
+    // A letter npm does not read as an option, so the word is not letters run together.
+    ["npm test -cX"],
+    ["npm install -gD typescript"],
+    ["npm install -SE typescript"],
+    ["npm test -s"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("where npm's options end", () => {
+  test.each([
+    // npm ends its options at any word of two or more dashes.
+    ["npm run build --- -C ./x"],
+    ["npm run build ---- -C ./x"],
+    ["npm run build --- -jC ./x"],
+    ["npm run build --- --pyth=./x"],
+    ["npm run build --- --noded=./x"],
+    // And at an option whose value after its first = is one.
+    ["npm run build --x=-- -C ./x"],
+    ["npm run build --x=--- -C ./x"],
+    ["npm run build -x=-- -C ./x"],
+    ["npm run build -d=-- -C ./x"],
+    ["npm run build --registry=--- -C ./x"],
+    ["npm run build --x=-- --pyth=./x"],
+    ["npm run build --x=-- --dir=./x"],
+    // A value that starts with a dash may be read as a word of its own.
+    ["npm run build --yes=--x=-- -C ./x"],
+    // An option may take the next word as its value, here --x=-- as the registry, so -c is --call.
+    ["npm test --registry --x=-- -c ./x"],
+    // --prefix takes --browser as its folder, so the -- ends npm's options.
+    ["npm run build --prefix --browser -- -C ./x"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    // --browser takes a word of dashes as its value, so -c after it is npm's --call.
+    ["npm test --browser -- -c ./x"],
+    ["npm run t --browser -- -c ./x"],
+    ["npm test --br -- -c ./x"],
+    ["npm test -br -- -c ./x"],
+    ["npm test --browse -- -c ./x"],
+    ["npm test --no-browser -- -c ./x"],
+    ["npm test --no-no-browser -- -c ./x"],
+    ["npm test --browser --- -c ./x"],
+    ["npm test --browser=-- -c ./x"],
+    ["npm run t --br=--- -c ./x"],
+    ["npm test --no-br=-- -c ./x"],
+    ["npm test --browser -- -dc ./x"],
+    // So does an option whose value can be text or something else, after no-.
+    ["npm test --no-otp -- -c ./x"],
+    ["npm test --no-k -- -c ./x"],
+    ["npm test --no-workspace -- -c ./x"],
+    // In npm 8.19.4 the -- ends npm's options, and in npm 10.9.4 and 11 --no-os takes it.
+    ["npm test --no-os -- -c ./x"],
+    ["npm run build --no-os -- -C ./x"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    // After those ends, -c is the script's own.
+    ["npm run build --- -c rollup.config.js"],
+    ["npm run build --x=-- -c rollup.config.js"],
+    ["npm run build --registry=-- -c x"],
+    // These take no word of dashes, so the -- ends npm's options.
+    ["npm test --b -- -c ./x"],
+    ["npm test -b -- -c ./x"],
+    ["npm test --BROWSER -- -c ./x"],
+    ["npm test --browser_ -- -c ./x"],
+    ["npm test --color -- -c ./x"],
+    ["npm test --workspace -- -c ./x"],
+    ["npm test --no-color -- -c jest.config.js"],
+    // --browser takes the --, so -C is npm's --prefix and --pyth an option node-gyp never reads.
+    ["npm run build --browser -- -C ./x"],
+    ["npm run build --browser -- --pyth=./x"],
+    ["npm run build --no-otp -- -C ./x"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("an option npm reads again from the value after =", () => {
+  test.each([
+    // An option that takes no value leaves the value to be read as a word of its own.
+    ["npm test --yes=-c ./x"],
+    ["npm test --yes=-dc ./x"],
+    ["npm test --yes=-c=./x"],
+    ["npm test -d=-c ./x"],
+    ["npm test --browser=-c ./x"],
+    ["npm test --tag=--call=./x"],
+    ["npm test --yes=--script-shell=./x"],
+    ["npm test -d=--script-shell=./x"],
+    ["npm test --yes=--editor=./x"],
+    ["npm install github:owner/pkg --yes=--git=./x"],
+    ["npm install --yes=--python=./x"],
+    ["npm install --tag=--nodedir=./x"],
+    ["npm install --save=--node-gyp=./x"],
+    ["npm install -d=--node-options=--require=./x"],
+    // So does an empty name, and a value read again inside another.
+    ["npm test --=-c ./x"],
+    ["npm test -=-c ./x"],
+    ["npm test --yes=--yes=-c ./x"],
+    ["npm test --yes=-=-c ./x"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["npm test --yes=true"],
+    ["npm publish --tag=next"],
+    ["npm test --yes=- ./x"],
+    ["npm test --yes==-c ./x"],
+    ["npm test --tag=x=-c ./x"],
+    ["npm run build --x=-- -c rollup.config.js"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+
+  test("a word with many = is read in one pass", () => {
+    const many = "--a=".repeat(100_000);
+    expect(runsAProgramByOption(["npm", "test", `${many}x`])).toBe(false);
+    expect(runsAProgramByOption(["npm", "test", `${many}-c`, "./x"])).toBe(true);
+    expect(runsAProgramByOption(["npm", "run", "build", `${many}--`, "-C", "./x"])).toBe(true);
+  });
+});
+
 describe("Agent Lookout's own files and the folders above them", () => {
   const own = [
     "/Users/example/.agent-lookout/settings.json",

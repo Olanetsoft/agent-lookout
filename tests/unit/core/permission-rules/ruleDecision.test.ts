@@ -545,6 +545,108 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
+  test("npm's git, its node-gyp, and the Python and make node-gyp runs", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["npm install:*", "npm install github:owner/pkg --git=./x.sh"],
+      ["npm install:*", "npm install github:owner/pkg --git ./x.sh"],
+      ["npm install:*", "npm install github:owner/pkg --no-git"],
+      ["npm ci:*", "npm ci --git=./x.sh"],
+      ["npm ci:*", "npm ci -git=./x.sh"],
+      ["npm update:*", "npm update --git=./x.sh"],
+      ["npm view:*", "npm view github:owner/pkg --git=./x.sh"],
+      ["npm run setup:*", "npm run setup --GIT=./x.sh"],
+      ["npm run build:*", "npm run build --node-gyp=./x.js"],
+      ["npm run build:*", "npm run build --node-g ./x.js"],
+      ["npm test:*", "npm test --NODE_GYP=./x.js"],
+      ["npm install:*", "npm install --python=./x.sh"],
+      ["npm rebuild:*", "npm rebuild --PYTHON ./x.sh"],
+      ["npm ci:*", "npm ci --make=./x.sh"],
+      ["npm rebuild:*", "npm rebuild -Make=./x.sh"],
+      ["npm run build:*", "npm run build -- --py=./x.sh"],
+      ["npm run build:*", "npm run build -- --ma ./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["npm version:*", "npm version patch --no-git-tag-version"],
+      ["npm version:*", "npm version minor --sign-git-tag"],
+      ["npm install:*", "npm install --global typescript"],
+      ["npm install:*", "npm install -g typescript"],
+      ["npm install:*", "npm install github:owner/pkg"],
+      ["npm ci:*", "npm ci --no-audit"],
+      ["npm rebuild:*", "npm rebuild"],
+      ["npm run build:*", "npm run build -- --max-warnings=0"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
+  test("node-gyp's MSBuild and the folders, files and addresses it builds from, and npm's -c", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["npm install:*", "npm install --msbuild_path=./x.exe"],
+      ["npm rebuild:*", "npm rebuild --MSBUILD_PATH=./x.exe"],
+      ["npm install:*", "npm install --nodedir=./evil"],
+      ["npm ci:*", "npm ci --NODEDIR=./evil"],
+      ["npm rebuild:*", "npm rebuild --devdir=./evil"],
+      ["npm rebuild:*", "npm rebuild --tarball=./evil.tgz"],
+      ["npm install:*", "npm install --dist-url=http://127.0.0.1:8000"],
+      ["npm install:*", "npm install --disturl=http://127.0.0.1:8000"],
+      ["npm rebuild:*", "npm rebuild --directory=./evil"],
+      ["npm install:*", "npm install --solution=./x.sln"],
+      ["npm run rb:*", "npm run rb -- --noded=./evil"],
+      ["npm run rb:*", "npm run rb -- -C ./evil"],
+      ["npm test:*", "npm test -c ./x.sh"],
+      ["npm test:*", "npm test --c=./x.sh"],
+      ["npm run t:*", "npm run t -dc ./x.sh"],
+      ["npm run t:*", "npm run t -gc ./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["npm install:*", "npm install --dev"],
+      ["npm ls:*", "npm ls --dev"],
+      ["npm install:*", "npm install --ma=4"],
+      ["npm rebuild:*", "npm rebuild --noded=/usr/local"],
+      ["npm install:*", "npm install -C ./client"],
+      ["npm run build:*", "npm run build -- -c rollup.config.js"],
+      ["npm test:*", "npm test -cd ./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
+  test("npm's options end where npm's parser ends them", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["npm run build:*", "npm run build --- -C ./x"],
+      ["npm run build:*", "npm run build --x=-- -C ./x"],
+      ["npm run build:*", "npm run build --- --pyth=./x"],
+      ["npm run build:*", "npm run build --x=-- --pyth=./x"],
+      ["npm test:*", "npm test --browser -- -c ./x"],
+      ["npm run t:*", "npm run t --br=--- -c ./x"],
+      ["npm test:*", "npm test --no-otp -- -c ./x"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["npm run build:*", "npm run build -- -c rollup.config.js"],
+      ["npm run build:*", "npm run build --- -c rollup.config.js"],
+      ["npm run build:*", "npm run build --registry=-- -c rollup.config.js"],
+      ["npm test:*", "npm test --b -- -c ./x"],
+      ["npm run build:*", "npm run build --browser -- -C ./x"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(
@@ -666,7 +768,7 @@ describe("an allow rule never reaches Agent Lookout's own files through a folder
     const rules = Array.from({ length: 100 }, () =>
       rule({ decision: "allow", tool: "Bash", command: "npm test:*" }),
     );
-    const options = "--a=../x --b=../x --c=../x --d=../x --e=../x --f=../x";
+    const options = "--a=../x --b=../x --d=../x --e=../x --f=../x --g=../x";
     const command = `npm test ${options} ${",../a".repeat(780)} ..`;
     const start = performance.now();
     expect(decideByRules(rules, bash(command, { ownPaths, folder }))).not.toBeNull();
