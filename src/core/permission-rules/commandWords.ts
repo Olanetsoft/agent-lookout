@@ -1647,8 +1647,9 @@ function readAs(command: string, shell: Shell): Reading {
    * Adds `$$`, the shell's own process number, to the word as one parameter,
    * as bash reads it outside double quotes and zsh does, so its second `$`
    * begins nothing. zsh reads a `[ ]` or `{ }` after it as part of the word,
-   * up to the `]` or `}` that ends it, as in `$$[1]` or `$${a b}`, and bash
-   * does not, so a line with one is read as zsh reads it too.
+   * up to the `]` or `}` that ends it, as in `$$[1]` or `$${a b}`, the `[ ]`
+   * as arithmetic, with its quotes plain characters, and bash does not, so a
+   * line with one is read as zsh reads it too.
    */
   const dollars = () => {
     add("$$");
@@ -1657,7 +1658,7 @@ function readAs(command: string, shell: Shell): Reading {
     if (after !== "[" && after !== "{") return;
     zshMayDiffer = true;
     if (shell === "bash") return;
-    const kind = zshPart(after === "[" ? "]" : "}", frame.quoted);
+    const kind = after === "[" ? zshPart("]", true, true) : zshPart("}", frame.quoted);
     const end = zshPastPart(command, at + 1, kind, latest(), ends);
     if (end === -1) return;
     add(command.slice(at, end));

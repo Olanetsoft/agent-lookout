@@ -336,6 +336,9 @@ describe("every command in a line, read a second time as the shell reads it", ()
       'echo $${B:- #{ }}; FOO="a b" git push --force',
       '$$[$${ #]=1<<-E$$& FOO="a b" git push --force\nx\n\tE\nx',
       '$$[\\\n #$${$()]<<E$$[]; FOO="a b" git push --force\n# \\\n#$$(',
+      // In the [ ] after $$, which zsh reads as arithmetic, a quote is a plain character.
+      "$$[\" #]]=1|FOO='a b' git push --force ",
+      "<<'E'$$[']((; FOO=\"a b\" git push --force ",
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
