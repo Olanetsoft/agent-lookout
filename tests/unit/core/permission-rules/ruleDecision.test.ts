@@ -508,6 +508,11 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["npm docs:*", "npm docs --browser=./x.sh"],
       ["npm docs:*", "npm docs lodash --br ./x.sh"],
       ["npm bugs:*", "npm bugs --no-browser=./x.sh"],
+      // In other capitals, or with `_`, npm hands them on to a script's npm, which reads them.
+      ["npm test:*", "npm test --EDITOR=./x.sh"],
+      ["npm run commit:*", "npm run commit --Editor=./x.sh"],
+      ["npm test:*", "npm test --SCRIPT-SHELL=./x.sh"],
+      ["npm test:*", "npm test --script_shell=./x.sh"],
     ] as const) {
       expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
     }

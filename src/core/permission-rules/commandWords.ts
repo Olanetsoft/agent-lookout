@@ -328,8 +328,9 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
  * `npm edit lodash --editor=./x`, `git -c core.pager=./x log`,
  * `git push --exec=./x`, `git grep --open-files-in-pager=./x`,
  * `git difftool --extcmd=./x`. Written without their dashes, as an option is
- * found with one dash or two, and with or without `=` and a value. Compared
- * in their own capitals: git's `-C`, which names a folder, is not its `-c`.
+ * found with one dash or two, and with or without `=` and a value. git's and
+ * go's are compared in their own capitals: git's `-C`, which names a folder,
+ * is not its `-c`. npm's are compared as npm hands them on (`npmName`).
  * npm's are read past the `--` after which it hands the words to a script:
  * npm hands its options on to every program a script runs, the editor as
  * `EDITOR`, and an npm that a script runs again reads them there.
@@ -369,6 +370,17 @@ const NPM_END = /^-{2,}$/;
  * `npm test --no-script-shell=./x` runs `./x`.
  */
 const NPM_NO = /^(?:no-)+/i;
+
+/**
+ * An npm option's name as npm hands it on to every program a script runs, as
+ * an `npm_config_` variable: in small letters, with `-` for `_`. npm itself
+ * reads only its own spelling, but an npm that a script runs again reads the
+ * variable, so `npm test --EDITOR=./x` and `--script_shell=./x` reach that
+ * npm's editor and shell.
+ */
+function npmName(written: string): string {
+  return written.toLowerCase().replace(/_/g, "-");
+}
 
 /**
  * What in a word of a go command names a program its linker runs: the
@@ -556,7 +568,7 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
     const [written = ""] = bare.split("=");
-    const name = program === "npm" ? written.replace(NPM_NO, "") : written;
+    const name = program === "npm" ? npmName(written).replace(NPM_NO, "") : written;
     if (options.includes(name)) return true;
     const dashes = word.length - bare.length;
     if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;

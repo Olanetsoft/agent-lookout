@@ -801,6 +801,14 @@ describe("an option through which a program runs another", () => {
     ["npm test --NO-no-script-shell=./x.sh"],
     ["npm test --no-node-options=--require=./y.js"],
     ["npm test --no-no-node-o=--require=./y.js"],
+    // npm hands an option in other capitals, or with `_` for `-`, on to a script's npm, which reads it.
+    ["npm test --SCRIPT-SHELL=./x.sh"],
+    ["npm test --script_shell=./x.sh"],
+    ["npm test --Script_Shell ./x.sh"],
+    ["npm test --NODE-OPTIONS=--require=./y.js"],
+    ["npm test --node_options=--require=./y.js"],
+    ["npm test --No-Script-Shell=./x.sh"],
+    ["npm test --CALL=./x.sh"],
     // git grep's pager and git difftool's command.
     ["git grep -O./x.sh needle"],
     ["git grep -iO./x.sh needle"],
@@ -1036,6 +1044,12 @@ describe("npm's editor and browser", () => {
     // npm hands the editor to every program a script runs, an npm run again among them.
     ["npm run commit --editor=./x.sh"],
     ["npm test -- --editor=./x.sh"],
+    // In other capitals, or with `_`, npm hands it on as npm_config_editor, which a script's npm reads.
+    ["npm test --EDITOR=./x.sh"],
+    ["npm run commit --Editor=./x.sh"],
+    ["npm edit lodash --EDITOR ./x.sh"],
+    ["npm config edit --EDITOR=./x.sh"],
+    ["npm test -- --EDITOR=./x.sh"],
     ["npm docs --browser=./x.sh"],
     ["npm docs lodash --browser ./x.sh"],
     ["npm docs --br=./x.sh"],
@@ -1043,6 +1057,8 @@ describe("npm's editor and browser", () => {
     ["npm repo --no-browser=./x.sh"],
     ["npm fund lodash --brow ./x.sh"],
     ["npm --browser=./x.sh docs"],
+    ["npm docs --BROWSER=./x.sh"],
+    ["npm run docs --Browser=./x.sh"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
