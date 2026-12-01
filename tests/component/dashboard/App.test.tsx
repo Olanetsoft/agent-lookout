@@ -3,7 +3,12 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { NOTIFICATIONS_HEADER } from "@core/api";
-import type { Session, SessionEvent, SessionsSnapshot } from "@core/sessions/session";
+import type {
+  PermissionAsk,
+  Session,
+  SessionEvent,
+  SessionsSnapshot,
+} from "@core/sessions/session";
 import App from "@dashboard/App";
 import Page from "@dashboard/Page";
 import { LAST_LOOKED_STORAGE_KEY } from "@dashboard/hooks/data/useNewSince";
@@ -423,6 +428,67 @@ test.each(["dark", "light"] as const)(
     const beneath = await shot();
     above.style.visibility = "";
     expect(most(laid, beneath)).toBeLessThanOrEqual(4);
+  },
+);
+
+test.each([
+  [375, 667],
+  [1280, 720],
+  [1440, 900],
+] as const)(
+  "at %i by %i, moving back with Shift+Tab leaves no control in the Overview behind the header, and Tab forward none either",
+  async (width, height) => {
+    await page.viewport(width, height);
+    onTestFinished(() => window.scrollTo({ top: 0 }));
+    const many = snapshot();
+    for (let n = 3; n <= 12; n += 1) {
+      many.sessions.push(
+        session(n, {
+          name: `working-${n}`,
+          status: "working",
+          statusSince: Date.now() - n * MINUTE,
+        }),
+      );
+    }
+    const screen = await render(<App store={fixedStore(liveState({ snapshot: many }))} />);
+    await expect.element(screen.getByRole("region", { name: "Timeline" })).toBeVisible();
+
+    /** Each control in the main area that took focus with a press, and those whose box began under the header. */
+    const walk = async (back: boolean) => {
+      const under: string[] = [];
+      let stops = 0;
+      for (let presses = 0; presses < 160; presses += 1) {
+        await userEvent.tab({ shift: back });
+        const focused = document.activeElement as HTMLElement | null;
+        if (!focused || !main().contains(focused) || focused === main()) {
+          if (stops > 0) break;
+          continue;
+        }
+        stops += 1;
+        const box = focused.getBoundingClientRect();
+        if (box.top < header().getBoundingClientRect().bottom) {
+          under.push(focused.getAttribute("aria-label") ?? focused.textContent ?? focused.tagName);
+        }
+      }
+      return { stops, under };
+    };
+
+    // From past the last control, with the page at its foot.
+    const end = document.createElement("span");
+    end.tabIndex = -1;
+    document.body.append(end);
+    onTestFinished(() => end.remove());
+    end.focus();
+    window.scrollTo({ top: document.documentElement.scrollHeight });
+    const back = await walk(true);
+    expect(back.stops).toBeGreaterThan(20);
+    expect(back.under).toEqual([]);
+
+    window.scrollTo({ top: 0 });
+    startAtTop();
+    const forward = await walk(false);
+    expect(forward.stops).toBe(back.stops);
+    expect(forward.under).toEqual([]);
   },
 );
 
@@ -3509,6 +3575,66 @@ describe("a session's details", () => {
     // Nothing opened them, so focus goes to the session's row.
     await vi.waitFor(() => expect(document.activeElement).toBe(nameOf(23)));
   });
+
+  test.each([
+    [375, "an MCP tool's long name"],
+    [480, "an MCP tool's long name"],
+    [375, "a long word in a command's description"],
+    [480, "a long word in a command's description"],
+  ] as const)(
+    "at %i wide, a request with %s wraps it, and neither the page nor the details scroll sideways",
+    async (width, what) => {
+      await page.viewport(width, 900);
+      const until = Date.now() + MINUTE;
+      const ask: PermissionAsk =
+        what === "an MCP tool's long name"
+          ? {
+              requestId: "0123456789abcdef0123456789abcdef",
+              tool: "mcp__plugin_figma_figma_dev_mode_mcp_server__get_variable_defs",
+              inputs: [{ name: "nodeId", value: "1:2" }],
+              allow: true,
+              until,
+            }
+          : {
+              requestId: "0123456789abcdef0123456789abcdef",
+              tool: "Bash",
+              command: "npm test",
+              description: "Run test_user_can_log_in_with_an_expired_session_token_and_refresh",
+              allow: true,
+              until,
+            };
+      const state = detailsState();
+      state.snapshot!.sessions[0] = { ...state.snapshot!.sessions[0]!, ask };
+      const part = what === "an MCP tool's long name" ? "ask-heading" : "description";
+      const fits = (element: Element) =>
+        expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+
+      // In Needs you.
+      const overview = await render(<App store={fixedStore(state)} />);
+      const hero = await vi.waitFor(() => {
+        const found = document.querySelector(`[data-slot="hero"] [data-part="${part}"]`);
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      fits(hero);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+      await overview.unmount();
+
+      // In its details.
+      atAddress(sessionHref(idOf(21)));
+      await render(<App store={fixedStore(state)} />);
+      const panel = details("checkout-flow");
+      await expect.element(panel).toBeVisible();
+      const modal = document.querySelector('[data-slot="details-modal"]')!;
+      fits(modal.querySelector(`[data-part="${part}"]`)!);
+      fits(modal);
+      fits(modal.parentElement!);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+      // The close button is in sight.
+      const close = page.getByRole("button", { name: "Close" }).element().getBoundingClientRect();
+      expect(close.right).toBeLessThanOrEqual(window.innerWidth);
+    },
+  );
 
   test("an address that names no session says so and offers the Overview", async () => {
     atAddress("#overview/session/claude-code:no-such-session");

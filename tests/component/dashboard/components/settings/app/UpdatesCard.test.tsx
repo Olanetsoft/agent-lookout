@@ -83,6 +83,10 @@ const card = (screen: Screen) => screen.getByRole("region", { name: "Updates" })
 
 const posts = () => asked.filter((request) => request.path === SETTING);
 
+/** The presses that reached the app: each check and each install. */
+const presses = () =>
+  asked.filter(({ method, path }) => method === "POST" && path !== SETTING).map(({ path }) => path);
+
 const stateOf = (screen: Screen) =>
   card(screen).element().querySelector('[data-part="state"]') as HTMLElement;
 
@@ -148,12 +152,89 @@ test("says it is checking as soon as Check for Updates… is pressed, before Git
   await card(screen).getByRole("button", { name: "Check for Updates…" }).click();
 
   await vi.waitFor(() => expect(stateOf(screen).textContent).toBe("Checking for updates…"));
-  expect(card(screen).getByRole("button", { name: "Check for Updates…" }).element()).toHaveProperty(
-    "disabled",
-    true,
-  );
+  expect(
+    card(screen)
+      .getByRole("button", { name: "Check for Updates…" })
+      .element()
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
   answer();
   await vi.waitFor(() => expect(stateOf(screen).textContent).toBe("You're up to date."));
+});
+
+test("Check for Updates… keeps its focus while it checks and after the answer, and a press meanwhile asks nothing", async () => {
+  let answer = () => {};
+  checkHeld = new Promise((resolve) => {
+    answer = resolve;
+  });
+  const screen = await render(<UpdatesCard />);
+  const check = card(screen).getByRole("button", { name: "Check for Updates…" });
+  await expect.element(check).toBeVisible();
+  (check.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(stateOf(screen).textContent).toBe("Checking for updates…"));
+  expect(check.element().getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(check.element());
+  await userEvent.keyboard("{Enter}");
+  (check.element() as HTMLElement).click();
+  // Time for a second request to go out, were one coming.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(presses()).toEqual(["/api/app/update/check"]);
+
+  answer();
+  await vi.waitFor(() => expect(stateOf(screen).textContent).toBe("You're up to date."));
+  expect(check.element().getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(check.element());
+});
+
+test("when a check finds a version ready, focus goes from Check for Updates… to Install and Restart in its place", async () => {
+  afterCheck = { phase: "ready", version: "0.2.1", notesUrl: NOTES };
+  const screen = await render(<UpdatesCard />);
+  const check = card(screen).getByRole("button", { name: "Check for Updates…" });
+  await expect.element(check).toBeVisible();
+  (check.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  const install = card(screen).getByRole("button", { name: "Install and Restart" });
+  await expect.element(install).toBeVisible();
+  expect(document.activeElement).toBe(install.element());
+  expect(presses()).toEqual(["/api/app/update/check"]);
+});
+
+test("Install and Restart's focus stays with the button in its place while it installs, a press meanwhile asks nothing, and it comes back with Install and Restart", async () => {
+  current = status({ phase: "ready", version: "0.2.1", notesUrl: NOTES });
+  afterInstall = {
+    phase: "ready",
+    version: "0.2.1",
+    notesUrl: NOTES,
+    failed: "the download could not be unpacked",
+  };
+  let answer = () => {};
+  installHeld = new Promise((resolve) => {
+    answer = resolve;
+  });
+  const screen = await render(<UpdatesCard />);
+  const install = card(screen).getByRole("button", { name: "Install and Restart" });
+  await expect.element(install).toBeVisible();
+  (install.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(stateOf(screen).textContent).toBe("Installing version 0.2.1…"));
+  const check = card(screen).getByRole("button", { name: "Check for Updates…" });
+  expect(check.element().getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(check.element());
+  (check.element() as HTMLElement).click();
+  // Time for a request to go out, were one coming.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(presses()).toEqual(["/api/app/update/install"]);
+
+  answer();
+  await expect
+    .element(card(screen).getByText("Version 0.2.1 could not be installed"))
+    .toBeVisible();
+  expect(document.activeElement).toBe(install.element());
+  expect(install.element().getAttribute("aria-disabled")).toBeNull();
 });
 
 test("a latest release with no Mac app reads as an answer, never as an error", async () => {
@@ -192,10 +273,12 @@ test("a version found and ready offers Install and Restart and its release notes
     body: "{}",
   });
   // While it installs, there is nothing to press.
-  expect(card(screen).getByRole("button", { name: "Check for Updates…" }).element()).toHaveProperty(
-    "disabled",
-    true,
-  );
+  expect(
+    card(screen)
+      .getByRole("button", { name: "Check for Updates…" })
+      .element()
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
 });
 
 test("says it is installing as soon as Install and Restart is pressed, and that a version no longer whole is downloaded again", async () => {

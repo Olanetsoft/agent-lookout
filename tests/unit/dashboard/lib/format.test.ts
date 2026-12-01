@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   durationInWords,
@@ -17,6 +17,31 @@ const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+/**
+ * The environment of the process the unit tests run in. They run in Node, but
+ * the dashboard's tests are checked as browser code, with no Node types.
+ */
+const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } })
+  .process.env;
+
+/**
+ * Runs `run` with the process in this time zone, as when the computer moves
+ * to it, and puts the zone back afterwards. Node on Windows keeps the zone it
+ * was last given when `TZ` is deleted, so the zone in force before is set
+ * again first.
+ */
+async function inTimeZone(zone: string, run: () => Promise<void> | void): Promise<void> {
+  const before = env.TZ;
+  const zoneBefore = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  env.TZ = zone;
+  try {
+    await run();
+  } finally {
+    env.TZ = before ?? zoneBefore;
+    if (before === undefined) delete env.TZ;
+  }
+}
 
 test.each([
   [0, "0s", "0 seconds"],
@@ -75,6 +100,30 @@ test("since is the clock alone today, and carries the date for an earlier day", 
   expect(formatSince(daysAgo, now)).toBe(formatFullTime(daysAgo));
   expect(formatSince(daysAgo, now)).toContain("27");
   expect(formatSince(daysAgo, now).endsWith(" 14:12:07")).toBe(true);
+});
+
+test("after the computer moves to another time zone, a full time is that zone's date with its clock", async () => {
+  // 01:00 UTC on Nov 24: 20:00 on the 23rd in New York, 10:00 on the 24th in Tokyo.
+  const at = Date.UTC(2026, 10, 24, 1);
+  const dateIn = (timeZone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone,
+    }).format(at);
+
+  await inTimeZone("America/New_York", async () => {
+    // Loaded in New York, as a page opened there is.
+    vi.resetModules();
+    const page = await import("@dashboard/lib/format");
+    expect(page.formatFullTime(at)).toBe(`${dateIn("America/New_York")} 20:00:00`);
+
+    await inTimeZone("Asia/Tokyo", () => {
+      expect(page.formatFullTime(at)).toBe(`${dateIn("Asia/Tokyo")} 10:00:00`);
+      expect(page.formatSince(at, at + 2 * DAY)).toBe(`${dateIn("Asia/Tokyo")} 10:00:00`);
+    });
+  });
 });
 
 test("two moments share a start of day only when they are on one local day", () => {

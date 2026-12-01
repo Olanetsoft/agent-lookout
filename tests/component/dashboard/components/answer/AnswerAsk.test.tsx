@@ -12,6 +12,7 @@ import { NO_ASKS_SEEN, rememberAsks } from "@dashboard/lib/answer/seenAsks";
 import { makeSession } from "@tests/fixtures/session";
 import { assistivePress, startAtTop } from "@tests/support/browser/browser";
 import { rgbOf, warmPaint } from "@tests/support/browser/colours";
+import { linesDrawn, piecesDrawn } from "@tests/support/browser/lines";
 
 const UUID = "00000000-0000-4000-8000-000000000001";
 const REQUEST_ID = "0123456789abcdef0123456789abcdef";
@@ -185,6 +186,44 @@ test("any other tool lists each of its inputs in full", async () => {
   const values = [...document.querySelectorAll('[data-part="input"]')].map((v) => v.textContent);
   expect(values).toEqual(["https://example.com/docs", "Summarise the page"]);
   await expect.element(allow()).toBeVisible();
+});
+
+test.each<[string, PermissionAsk, string]>([
+  [
+    "an MCP tool's long name",
+    {
+      requestId: REQUEST_ID,
+      tool: "mcp__plugin_playwright_playwright__browser_take_screenshot",
+      inputs: [{ name: "fullPage", value: "true" }],
+      allow: true,
+      until: 1,
+    },
+    "ask-heading",
+  ],
+  [
+    "a long word in a description",
+    { ...BASH, description: "Run test_user_can_log_in_with_an_expired_session_token_and_refresh" },
+    "description",
+  ],
+])("at 375px, %s breaks inside the block", async (_what, ask, name) => {
+  await renderAt(375, waiting(ask));
+  const line = part(name) as HTMLElement;
+  expect(linesDrawn(line)).toBeGreaterThan(1);
+  expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+test("at 375px, a description that is a sentence breaks only between its words", async () => {
+  await renderAt(
+    375,
+    waiting({
+      ...BASH,
+      description: "Run the unit tests for the payments service, then build the docs for a preview",
+    }),
+  );
+  const line = part("description") as HTMLElement;
+  expect(linesDrawn(line)).toBeGreaterThan(1);
+  expect(piecesDrawn(line, /\S+/g).filter(({ lines }) => lines > 1)).toEqual([]);
 });
 
 test("a subagent's request says so", async () => {
