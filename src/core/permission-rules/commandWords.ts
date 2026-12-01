@@ -892,6 +892,8 @@ interface Frame {
   end: string;
   /** The subshells open in it, whose `)` does not end it. */
   open: number;
+  /** Where the arithmetic in it, `(( ))` or `$(( ))`, ends, at the first of its two `)`, or -1 before any. */
+  arithmeticTo: number;
   /** Where it began in the line, for the word it is part of. */
   from: number;
   /** Whether it is inside double quotes. */
@@ -907,9 +909,62 @@ function frameAt(end: string, from: number): Frame {
     next: "word",
     end,
     open: 0,
+    arithmeticTo: -1,
     from,
     quoted: false,
   };
+}
+
+/** A part of a line that `pastPart` is inside: what ends it, and for `)` the parentheses open in it. */
+interface Part {
+  end: string;
+  open: number;
+}
+
+/**
+ * Where a part of the line that begins at `from` ends, just past the `}` of
+ * a `${ }` or the `)` that ends arithmetic, as the bash a Mac comes with
+ * finds it. An end that is escaped, quoted or inside backticks does not
+ * count, nor a `}` inside another `${ }` or a `$( )` in double quotes, nor a
+ * `)` that ends its own `(`. A `{` alone opens no other `${ }`, a `}` inside
+ * a `$( )` outside double quotes ends one, and a `)` inside a `${ }` ends
+ * arithmetic: where shells differ, the sooner end leaves more of the line
+ * to be read. A single quote in a `${ }` is one inside double quotes too, as
+ * bash reads it. One left open runs to the end of the line.
+ */
+function pastPart(command: string, from: number, end: "}" | ")"): number {
+  const parts: Part[] = [{ end, open: 0 }];
+  let at = from;
+  while (at < command.length) {
+    const part = parts.at(-1) as Part;
+    const char = command[at] as string;
+    const next = command[at + 1];
+    at += 1;
+    if (char === "\\") at += 1;
+    else if (char === part.end && part.open === 0) {
+      parts.pop();
+      if (parts.length === 0) return at;
+    } else if (part.end === "`") continue;
+    else if (char === "`") parts.push({ end: "`", open: 0 });
+    else if (char === "$" && next === "{" && part.end !== ")") {
+      parts.push({ end: "}", open: 0 });
+      at += 1;
+    } else if (part.end === '"') {
+      if (char === "$" && next === "(") {
+        parts.push({ end: ")", open: 0 });
+        at += 1;
+      }
+    } else if (char === '"') parts.push({ end: '"', open: 0 });
+    else if (char === "'" || (char === "$" && next === "'")) {
+      // ANSI-C quotes, `$'…'`, keep the character after a backslash.
+      const ansi = char === "$";
+      if (ansi) at += 1;
+      while (at < command.length && command[at] !== "'") at += ansi && command[at] === "\\" ? 2 : 1;
+      at += 1;
+    } else if (part.end === ")" && char === "(") part.open += 1;
+    else if (part.end === ")" && char === ")") part.open -= 1;
+  }
+  return command.length;
 }
 
 /**
@@ -920,13 +975,16 @@ function frameAt(end: string, from: number): Frame {
  * inside double quotes too, and the commands inside them are read as well;
  * a backslash and a line break are taken out together, as the shell joins
  * the lines; a redirection and its target, with its number, as in `2>&1`, a
- * here-document's lines and a comment are passed over; an unclosed quote
- * runs to the end; and the variables set before a command, `FOO="a b"`,
- * `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause and a group's
- * braces are passed over. A word with a space in it, after a program that
- * runs another, as in `bash -c '…'`, is read as a line of its own too, with
- * the substitutions in it already read left out (`READ_ALREADY`), up to
- * `MOST_READINGS_INSIDE` such words one inside another.
+ * here-document's lines and a comment are passed over, but in arithmetic,
+ * `(( ))` or `$(( ))`, a `<<` shifts and a `#` begins no comment; a `${ }`
+ * ends at the `}` bash ends it at, past a quoted one (`pastPart`); an
+ * unclosed quote runs to the end; and the variables set before a command,
+ * `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause
+ * and a group's braces are passed over. A word with a space in it, after a
+ * program that runs another, as in `bash -c '…'`, is read as a line of its
+ * own too, with the substitutions in it already read left out
+ * (`READ_ALREADY`), up to `MOST_READINGS_INSIDE` such words one inside
+ * another.
  */
 export function shellCommandWords(command: string): string[][] {
   return readAsTheShell(command, 0);
@@ -988,6 +1046,29 @@ function readAsTheShell(command: string, inside: number): string[][] {
     frame = frameAt(end, at);
     frames.push(frame);
   };
+  /**
+   * Where arithmetic whose `((` is just before `from` ends, at the `)` of its
+   * second `(`, or -1 when no second `)` follows that one, and it is
+   * subshells, as bash tells them apart.
+   */
+  const arithmeticEnd = (from: number) => {
+    const end = pastPart(command, from, ")");
+    return command[end] === ")" ? end - 1 : -1;
+  };
+  /** Opens a `$( )`, or a `$(( ))`, whose text is arithmetic, and goes past its opening. */
+  const substitution = () => {
+    open(")");
+    const end = command[at + 2] === "(" ? arithmeticEnd(at + 3) : -1;
+    if (end === -1) {
+      at += 2;
+      return;
+    }
+    frame.open = 1;
+    frame.arithmeticTo = end;
+    at += 3;
+  };
+  /** Whether the text being read is arithmetic, in which `<<` shifts and `#` is no comment. */
+  const inArithmetic = () => at < frame.arithmeticTo;
   /** Ends the innermost `$( )`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
   const close = (to: number) => {
     endCommand();
@@ -996,19 +1077,10 @@ function readAsTheShell(command: string, inside: number): string[][] {
     frame = frames.at(-1) as Frame;
     add(command.slice(from, to), READ_ALREADY);
   };
-  /** Adds a `${ }` to the word whole, and goes past it. */
+  /** Adds a `${ }` to the word whole, and goes past it, though not past the arithmetic it is in. */
   const braced = () => {
-    let depth = 0;
-    let to = at + 1;
-    for (; to < command.length; to += 1) {
-      const char = command[to];
-      if (char === "\\") to += 1;
-      else if (char === "{") depth += 1;
-      else if (char === "}" && (depth -= 1) === 0) {
-        to += 1;
-        break;
-      }
-    }
+    const end = pastPart(command, at + 2, "}");
+    const to = inArithmetic() ? Math.min(end, frame.arithmeticTo) : end;
     add(command.slice(at, to));
     at = to;
   };
@@ -1045,8 +1117,8 @@ function readAsTheShell(command: string, inside: number): string[][] {
         add(next);
         at += 1;
       } else if (char === "$" && next === "(") {
-        open(")");
-        at += 1;
+        substitution();
+        continue;
       } else if (char === "`") open("`");
       else if (char === "$" && next === "{") {
         braced();
@@ -1079,15 +1151,14 @@ function readAsTheShell(command: string, inside: number): string[][] {
       add(text);
       at += 1;
     } else if (char === "$" && next === "(") {
-      open(")");
-      at += 2;
+      substitution();
     } else if (char === "$" && next === "{") {
       braced();
     } else if (char === "`") {
       if (frame.end === "`") close(at + 1);
       else open("`");
       at += 1;
-    } else if (char === "#" && frame.word === undefined) {
+    } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
       const lineEnd = command.indexOf("\n", at);
       at = lineEnd === -1 ? command.length : lineEnd;
     } else if (char === "\n") {
@@ -1101,6 +1172,13 @@ function readAsTheShell(command: string, inside: number): string[][] {
       endCommand();
       frame.open += 1;
       at += 1;
+      // `((` is arithmetic when bash finds its `))`, and two subshells when it does not.
+      const end = next === "(" ? arithmeticEnd(at + 1) : -1;
+      if (end !== -1) {
+        frame.open += 1;
+        frame.arithmeticTo = Math.max(frame.arithmeticTo, end);
+        at += 1;
+      }
     } else if (char === ")") {
       if (frame.open > 0) {
         endCommand();
@@ -1110,6 +1188,10 @@ function readAsTheShell(command: string, inside: number): string[][] {
       at += 1;
     } else if ((char === "<" || char === ">") && next === "(" && frame.word === undefined) {
       open(")");
+      at += 2;
+    } else if (char === "<" && next === "<" && inArithmetic()) {
+      // A shift, or `<<=`, which shifts and sets: no here-document begins.
+      endWord();
       at += 2;
     } else if (char === "<" || char === ">" || char === "&") {
       // A redirection: a number before it is its own, and its target is no word of the command.

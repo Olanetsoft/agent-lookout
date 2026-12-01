@@ -239,6 +239,56 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("in arithmetic, << shifts and # begins no comment, so neither passes over what follows", () => {
+    for (const command of [
+      'echo $((1<<2))\nFOO="a b" git push --force',
+      'echo "$((1<<2))"\nFOO="a b" git push --force',
+      'echo $(( (1 << 2) + 1 ))\nFOO="a b" git push --force',
+      '((x = 1 << 3))\nFOO="a b" git push --force',
+      '(( x <<= 1 ))\nFOO="a b" git push --force',
+      'for ((i = 1; i << 2; i++)); do\nFOO="a b" git push --force\ndone',
+      '(( #x )); FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a here-document still begins inside $( ) in arithmetic, after the arithmetic, and in (( or $(( with no )) to end it, which are subshells", () => {
+    for (const command of [
+      "echo $(($(cat <<EOF\ngit push\nEOF\n) + 1))",
+      "((x = 1 << 3)); cat <<EOF\ngit push\nEOF",
+      "( ((x << 1)); cat <<EOF\ngit push\nEOF\n)",
+      "x=$((cat <<EOF\ngit push\nEOF\n) | wc -l)",
+      "((cat <<EOF\ngit push\nEOF\n) )",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["cat"]);
+      expect(shellCommandWords(command), command).not.toContainEqual(["git", "push"]);
+    }
+    expect(shellCommandWords('((<<EOF FOO="a b" git push --force) )\nx\nEOF')).toEqual([
+      ["git", "push", "--force"],
+    ]);
+  });
+
+  test("a } quoted, escaped or in a substitution does not end ${ }, and a { alone opens no other", () => {
+    for (const [command, word] of [
+      ['echo ${B:-"}"}', '${B:-"}"}'],
+      ["echo ${B:-'}'}", "${B:-'}'}"],
+      ['echo "${B:-"}"}"', '${B:-"}"}'],
+      ["echo \"${B:-'}'}\"", "${B:-'}'}"],
+      ["echo ${B:-\\}}", "${B:-\\}}"],
+      ['echo ${B:-${C:-"}"}}', '${B:-${C:-"}"}}'],
+      ["echo ${B:-`echo }`}", "${B:-`echo }`}"],
+      ["echo ${B:-$(echo '}')}", "${B:-$(echo '}')}"],
+      ["echo ${B:-$'\\'}'}", "${B:-$'\\'}'}"],
+      ["echo ${B:-{a}", "${B:-{a}"],
+    ]) {
+      expect(shellCommandWords(`${command}\nFOO="a b" git push --force`), command).toEqual([
+        ["echo", word],
+        ["git", "push", "--force"],
+      ]);
+    }
+  });
+
   test("variables set before a command are passed over, quoted, added to or indexed", () => {
     expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
     expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
@@ -357,6 +407,10 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["rm:*", "PATH+=:/opt/bin rm -rf dist"],
     ["rm:*", "A[1]=x rm -rf dist"],
     ["git commit --no-verify:*", `bash -c 'git commit -m "fix(x)" --no-verify'`],
+    // On the line after arithmetic with << in it, or after a quoted } in ${ }.
+    ["git push --force:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
+    ["git push --force:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
+    ["git push --force:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
   ])("%j holds back %j", (rule, command) => {
     expect(matches(rule, command)).toBe(true);
   });
@@ -401,6 +455,15 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(shellCommandWords(nested(18))).toHaveLength(19);
     expect(matches("rm:*", `rm -rf dist; ${nested(18)}`)).toBe(true);
     expect(matches("git push --force:*", wide)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line of (( or ${ many times over is read in good time", () => {
+    const started = performance.now();
+    expect(matches("git push --force:*", `${"((".repeat(2_000)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", `${"$((".repeat(1_300)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", "$(( ${ ))".repeat(450))).toBe(false);
+    expect(matches("git push --force:*", '"${'.repeat(1_300))).toBe(false);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
