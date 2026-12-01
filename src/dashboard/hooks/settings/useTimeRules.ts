@@ -32,10 +32,14 @@ export interface TimeRulesSetting {
 /** Said when the app did not answer a change at all. */
 export const NOT_ANSWERED = "Agent Lookout did not answer, so nothing changed.";
 
+/** How long after a read that got no answer the card reads the rules again, until one does. */
+export const TIME_RULES_RETRY_MS = 5_000;
+
 const same = (a: TimeRules, b: TimeRules) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * The time rules as the app keeps them, read once when the card mounts, then
+ * The time rules as the app keeps them, read when the card mounts, and again
+ * a few seconds after each read that got no answer, until one does, then
  * followed in the snapshots the page reads, so rules changed in another tab
  * show here too, and the change that saves new ones. The card shows the app's
  * answer, so a change the app did not take does not look taken. `onChanged`
@@ -70,17 +74,27 @@ export function useTimeRules(
 
   useEffect(() => {
     mounted.current = true;
-    void fetchSettings().then((answer) => {
-      if (!mounted.current) return;
-      setReading(answer ?? "unknown");
-      if (answer) {
-        latest.current = answer.timeRules;
-        answered.current = answer.timeRules;
-        answeredAt.current = Date.now();
-      }
-    });
+    let current = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    // Until the app answers there is nothing to change, so nothing is on its way.
+    const read = () => {
+      void fetchSettings().then((answer) => {
+        if (!current) return;
+        setReading(answer ?? "unknown");
+        if (answer) {
+          latest.current = answer.timeRules;
+          answered.current = answer.timeRules;
+          answeredAt.current = Date.now();
+        } else {
+          again = setTimeout(read, TIME_RULES_RETRY_MS);
+        }
+      });
+    };
+    read();
     return () => {
+      current = false;
       mounted.current = false;
+      clearTimeout(again);
     };
   }, []);
 
