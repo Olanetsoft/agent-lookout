@@ -1727,6 +1727,8 @@ function readAs(command: string, shell: Shell): Reading {
       if (at < frame.limit) at += 1;
     } else if (char === "$" && next === "$" && shell === "bash") {
       // Outside double quotes bash reads `$$` as one parameter, so its second `$` begins nothing.
+      // zsh may read a `{`, `(` or `[` after it otherwise.
+      if ("{([".includes(command[at + 2] ?? "")) zshMayDiffer = true;
       add("$$");
       at += 2;
     } else if (char === "$" && next === "(") {

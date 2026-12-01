@@ -326,6 +326,8 @@ describe("every command in a line, read a second time as the shell reads it", ()
       "$$[x; <<E\"y\"]} FOO='a b' git push --force\nE",
       "echo $$[x; <<E]} FOO='a b' git push --force\nE",
       "echo \"$$[x]\"; FOO='a b' git push --force",
+      // zsh runs this one, reading a ${ } after the first $, and bash does not.
+      'echo $${B:- #{ }}; FOO="a b" git push --force',
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
