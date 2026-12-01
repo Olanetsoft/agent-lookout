@@ -5,10 +5,16 @@ import { apiRequest } from "@dashboard/lib/api/apiHost";
 /** A read is not left waiting on an app that has stopped answering. */
 const HEALTH_TIMEOUT_MS = 4_000;
 
-/** A version as a release names it, such as `0.2.32`, and nothing longer. */
-const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
+/**
+ * A version as a release names it, such as `0.2.32`, and nothing longer. It
+ * starts with a digit: Agent Lookout says `unknown` when it cannot read its own.
+ */
+const VERSION = /^[0-9][0-9A-Za-z.+-]{0,63}$/;
 
-/** The version of the Agent Lookout that answers, as `GET /api/health` says it. Null when it did not answer as Agent Lookout does. */
+/**
+ * The version of the Agent Lookout that answers, as `GET /api/health` says it.
+ * Null when it did not answer as Agent Lookout does, or did not know its version.
+ */
 export async function fetchRunningVersion(): Promise<string | null> {
   try {
     const response = await apiRequest("/api/health", {
