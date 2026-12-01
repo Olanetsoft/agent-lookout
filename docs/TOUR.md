@@ -921,11 +921,11 @@ It has three commands:
 
 **Where it is.** `serveMcp` in `src/cli/mcp/mcpServer.ts` builds the server with `@modelcontextprotocol/sdk` and `zod` and registers three tools. `src/cli/mcp/toolAnswers.ts` is pure: from one snapshot and the clock, `listSessions`, `sessionsNeedingYou` and `sourceList` build each answer.
 
-| Tool                   | Answers                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_sessions`        | Every session, or those with the `status` given: id, name, agent, machine, status, reason, folder, branch, pull request, app, since, and how long it has been quiet |
-| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` in one sentence that names another computer that is not read                   |
-| `sources`              | Each source's state in words, and its row of [what each agent can report](GUIDE.md#what-each-agent-can-report)                                                      |
+| Tool                   | Answers                                                                                                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_sessions`        | Every session, or those with the `status` given: id, name, agent, machine, status, reason, folder, branch, pull request, app, since, and how long it has been quiet                                                                                                               |
+| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` that counts them, then names in a sentence of its own another computer that is not read, as in `Nothing on this computer needs you. devbox is not connected, so its sessions are not known.` |
+| `sources`              | Each source's state in words, and its row of [what each agent can report](GUIDE.md#what-each-agent-can-report)                                                                                                                                                                    |
 
 Each tool is marked read-only (`READ_ONLY`). None can jump to, stop or answer a session.
 
