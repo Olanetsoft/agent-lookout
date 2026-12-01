@@ -233,22 +233,17 @@ test("ending the sessions left running ends the stale one asked for, and says wh
   expect(store.getState().snapshot!.sessions.some((s) => s.id === stale.id)).toBe(false);
 });
 
-test("with the id of the event held, the others at its time are listed too, as the collector lists them", async () => {
+test("asked as the page asks, by the time and the id of the first event of the last answer, nothing is sent again", async () => {
   store.show("waiting");
   const checkout = store.getState().snapshot!.sessions.find((s) => s.name === "checkout-flow")!;
   await stop(checkout.id);
-  const all = store.getState().events;
-  const stopped = all.find((event) => event.kind === "stopped")!;
-  const later = all.filter((event) => event.at > stopped.at);
-  const sameTime = all.filter((event) => event.at === stopped.at && event.id !== stopped.id);
-  expect(sameTime.map((event) => event.kind)).toEqual(["ended"]);
+  const all = (await json("/api/events?since=0")).body.events as { id: string; at: number }[];
+  const [first] = all;
+  // A Stop adds two events at one time, and the page holds them both.
+  expect(all.filter((event) => event.at === first!.at)).toHaveLength(2);
 
-  const since = `/api/events?since=${stopped.at}`;
-  const { body } = await json(`${since}&after=${encodeURIComponent(stopped.id)}`);
-  expect(body.events).toEqual(
-    all.filter((event) => later.includes(event) || sameTime.includes(event)),
-  );
-  expect((await json(since)).body.events).toEqual(later);
+  const asked = `/api/events?since=${first!.at}&after=${encodeURIComponent(first!.id)}`;
+  expect((await json(asked)).body.events).toEqual([]);
 });
 
 test("events since a moment are only the later ones", async () => {

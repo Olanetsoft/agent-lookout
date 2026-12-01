@@ -245,14 +245,9 @@ export function createTourApi(store: TourStore, now: () => number): ApiHost {
         return answer(200, store.feed.snapshot(shown, at));
       case "/api/events": {
         const since = Number(url.searchParams.get("since")) || 0;
-        // With the id of the event the page holds, the others at its time are
-        // listed too, and the page passes over those it holds already.
-        const after = url.searchParams.get("after");
         const events = store.feed
           .events(shown, store.clearedAt())
-          .filter(
-            (event) => event.at > since || (!!after && event.at === since && event.id !== after),
-          );
+          .filter((event) => event.at > since);
         return answer(200, { events } satisfies EventsResponse);
       }
       case "/api/history": {
