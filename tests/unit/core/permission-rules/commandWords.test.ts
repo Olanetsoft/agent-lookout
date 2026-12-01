@@ -919,6 +919,42 @@ describe("git send-email's options that run a command", () => {
   });
 });
 
+describe("a template whose hooks a new repository runs", () => {
+  test.each([
+    ["git clone --template=./t https://github.com/owner/repo.git"],
+    ["git clone --template ./t https://github.com/owner/repo.git"],
+    ["git clone --te=./t https://github.com/owner/repo.git"],
+    ["git clone --tem ./t https://github.com/owner/repo.git"],
+    ["git clone https://github.com/owner/repo.git dir --template=./t"],
+    ["git CLONE --template=./t https://github.com/owner/repo.git"],
+    ["git -C dir clone --template ./t https://github.com/owner/repo.git"],
+    ["git-clone --template=./t https://github.com/owner/repo.git"],
+    ["git init --template=./t repo"],
+    ["git init --t=./t repo"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git clone https://github.com/owner/repo.git"],
+    ["git clone --depth 1 https://github.com/owner/repo.git"],
+    ["git clone -b main --single-branch https://github.com/owner/repo.git dir"],
+    ["git clone --filter=blob:none https://github.com/owner/repo.git"],
+    ["git clone --recurse-submodules https://github.com/owner/repo.git"],
+    ["git clone --bare https://github.com/owner/repo.git"],
+    ["git clone --mirror https://github.com/owner/repo.git"],
+    ["git clone --origin upstream -q --no-tags https://github.com/owner/repo.git"],
+    ["git clone --reference ../cache https://github.com/owner/repo.git"],
+    ["git clone --no-template https://github.com/owner/repo.git"],
+    ["git init -b main repo"],
+    // git commit's template is the message to start from.
+    ["git commit --template=message.txt"],
+    ["git commit -t message.txt"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
 describe("Agent Lookout's own files and the folders above them", () => {
   const own = [
     "/Users/example/.agent-lookout/settings.json",

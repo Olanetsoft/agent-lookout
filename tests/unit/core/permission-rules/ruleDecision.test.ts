@@ -452,6 +452,19 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
+  test("a template whose hooks the new repository runs", () => {
+    const allowClone = rule({ decision: "allow", tool: "Bash", command: "git clone:*" });
+    const allowInit = rule({ decision: "allow", tool: "Bash", command: "git init:*" });
+    const repo = "https://github.com/owner/repo.git";
+    expect(decideByRules([allowClone], bash(`git clone --template=./t ${repo}`))).toBeNull();
+    expect(decideByRules([allowClone], bash(`git clone --tem ./t ${repo}`))).toBeNull();
+    expect(decideByRules([allowInit], bash("git init --template=./t repo"))).toBeNull();
+    expect(decideByRules([allowClone], bash(`git clone --depth 1 ${repo}`))).toMatchObject({
+      decision: "allow",
+    });
+    expect(decideByRules([allowInit], bash("git init repo"))).toMatchObject({ decision: "allow" });
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

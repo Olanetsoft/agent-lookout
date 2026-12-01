@@ -388,6 +388,19 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["rebase", "x"],
 ]);
 
+/**
+ * The long options through which a git subcommand runs a program, read after
+ * that subcommand only, as `git commit --template` names the message to start
+ * from: `git clone --template` and `git init --template` name a folder that
+ * git copies into the new repository, its hooks and settings with it, and
+ * those hooks run during the clone and at each git command there after. Each
+ * is found whole or shortened, as git takes it (`TAKES_A_SHORTENED_OPTION`).
+ */
+const GIT_OPTIONS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, readonly string[]> = new Map([
+  ["clone", ["template"]],
+  ["init", ["template"]],
+]);
+
 /** The git subcommand whose options are read by Perl's rules, not git's (`SEND_EMAIL_COMMANDS`). */
 const SEND_EMAIL = "send-email";
 
@@ -463,15 +476,16 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   const named = programOf(first);
   const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
-  const options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
+  let options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
   const shortened = TAKES_A_SHORTENED_OPTION[program];
-  // What the git subcommands named so far bring: their letters, and send-email's options.
+  // What the git subcommands named so far bring: their letters, their long options and send-email's.
   let letters = "";
   let sendEmail = false;
   const reach = (word: string) => {
     if (program !== "git") return;
     const subcommand = word.toLowerCase();
     letters += GIT_LETTERS_THAT_RUN_A_PROGRAM.get(subcommand) ?? "";
+    options = [...options, ...(GIT_OPTIONS_THAT_RUN_A_PROGRAM.get(subcommand) ?? [])];
     sendEmail ||= subcommand === SEND_EMAIL;
   };
   reach(named.replace(/^git-/, ""));
