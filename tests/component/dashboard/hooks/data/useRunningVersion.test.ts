@@ -113,3 +113,45 @@ test("after a read that gets no answer, it reads again on a timer until one answ
   await vi.advanceTimersByTimeAsync(RUNNING_VERSION_RETRY_MS * 3);
   expect(reads).toBe(7);
 });
+
+test("a read still under way when a new start comes, or when the page leaves, is not made again when it gets no answer", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  // Each read waits until the test gives it no answer, by calling its entry here.
+  const noAnswer: (() => void)[] = [];
+  setApiHost(
+    () =>
+      new Promise<Response>((_, reject) => {
+        noAnswer.push(() => reject(new TypeError("Failed to fetch")));
+      }),
+  );
+  const hook = await renderHook<{ startedAt: number }, string | null>(
+    (props) => useRunningVersion(props!.startedAt),
+    { initialProps: { startedAt: STARTED_AT } },
+  );
+  await expect.poll(() => noAnswer.length).toBe(1);
+
+  // A new start while the first read is under way reads at once.
+  await hook.rerender({ startedAt: STARTED_AT + 60_000 });
+  await expect.poll(() => noAnswer.length).toBe(2);
+  // The first read then gets no answer. It is of the run before, so it is not made again.
+  noAnswer[0]!();
+  await vi.advanceTimersByTimeAsync(RUNNING_VERSION_RETRY_MS * 3);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(noAnswer).toHaveLength(2);
+
+  // The new start's read gets none either, and that one is made again after the wait.
+  noAnswer[1]!();
+  await expect.poll(() => vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(RUNNING_VERSION_RETRY_MS);
+  expect(noAnswer).toHaveLength(3);
+
+  // Leaving while that read is under way, and it then gets no answer: nothing is read again.
+  await hook.unmount();
+  noAnswer[2]!();
+  await vi.advanceTimersByTimeAsync(RUNNING_VERSION_RETRY_MS * 3);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(noAnswer).toHaveLength(3);
+});
