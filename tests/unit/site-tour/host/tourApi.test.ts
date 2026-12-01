@@ -63,7 +63,11 @@ const jump = (sessionId: string) =>
   });
 
 test("every route the dashboard reads is answered, in a shape it reads", async () => {
-  expect(await json("/api/health")).toMatchObject({ status: 200, body: { ok: true } });
+  // The page's own version, so no view asks for a reload in the tour.
+  expect(await json("/api/health")).toEqual({
+    status: 200,
+    body: { ok: true, version: __APP_VERSION__ },
+  });
   expect(readSnapshot((await json("/api/sessions")).body)).not.toBeNull();
   expect((await json(`/api/events?since=0`)).body.events).toEqual(store.getState().events);
   expect(readHistory((await json("/api/history?windowMs=21600000")).body)).not.toBeNull();

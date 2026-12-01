@@ -42,47 +42,68 @@ export function waitsCount(total: WaitTotal): string {
   return `${total.waits} ${total.waits === 1 ? "wait" : "waits"}`;
 }
 
+// A day is named from its own date, as the collector gives it, put at midnight
+// UTC and written out there, so the tab's own zone, which can differ from the
+// one Agent Lookout started in, never moves it to another day.
 const weekdayFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "short",
   month: "short",
   day: "numeric",
+  timeZone: "UTC",
 });
 
 const longFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
   month: "long",
   day: "numeric",
+  timeZone: "UTC",
 });
 
-/** A day of the list: "Today", "Yesterday", or "Sat, Oct 3". `long` spells it out for a screen reader. */
-export function dayLabel(day: Pick<WaitDay, "from">, now: number, long = false): string {
-  const today = startOfDay(now);
-  const start = startOfDay(day.from);
-  if (start === today) return "Today";
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (start === yesterday.getTime()) return "Yesterday";
-  return (long ? longFormat : weekdayFormat).format(new Date(day.from));
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A day as `2026-10-06`, at midnight UTC. */
+function dateOf(day: string): Date {
+  const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date));
+}
+
+/** The collector's today, as `2026-10-06`: the day its answer was worked out on. Null when it gave none. */
+export function todayOf(waits: Pick<WaitsResponse, "today" | "sevenDays">): string | null {
+  return (waits.today.days.at(-1) ?? waits.sevenDays.days.at(-1))?.day ?? null;
 }
 
 /**
- * The part of a day's bar that is a wait still open. Only today's is: a wait
- * open since yesterday was answered for yesterday's part, as far as its bar is
- * concerned, so amber is only ever at now.
+ * A day of the list: "Today", "Yesterday", or "Sat, Oct 3", named from its
+ * own date, with `today` the collector's. `long` spells it out for a screen
+ * reader.
  */
-export function openPart(day: WaitDay, now: number): number {
-  return startOfDay(day.from) === startOfDay(now) ? day.openMs : 0;
+export function dayLabel(day: Pick<WaitDay, "day">, today: string | null, long = false): string {
+  if (day.day === today) return "Today";
+  if (today !== null) {
+    const yesterday = new Date(dateOf(today).getTime() - DAY_MS).toISOString().slice(0, 10);
+    if (day.day === yesterday) return "Yesterday";
+  }
+  return (long ? longFormat : weekdayFormat).format(dateOf(day.day));
+}
+
+/**
+ * The part of a day's bar that is a wait still open. Only today's is, the
+ * collector's today: a wait open since yesterday was answered for yesterday's
+ * part, as far as its bar is concerned, so amber is only ever at now.
+ */
+export function openPart(day: WaitDay, today: string | null): number {
+  return day.day === today ? day.openMs : 0;
 }
 
 /** One day's bar in words: "Today: waited 42 minutes in 6 waits, still waiting, measured for 9 hours 12 minutes". */
-export function dayInWords(day: WaitDay, now: number): string {
-  const name = dayLabel(day, now, true);
+export function dayInWords(day: WaitDay, today: string | null): string {
+  const name = dayLabel(day, today, true);
   if (!wasMeasured(day)) return `${name}: not measured`;
   const waited =
     day.waits === 0
       ? "no session waited"
       : `waited ${durationInWords(day.waitedMs)} in ${waitsCount(day).toLowerCase()}`;
-  const open = openPart(day, now) > 0 ? ", still waiting" : "";
+  const open = openPart(day, today) > 0 ? ", still waiting" : "";
   return `${name}: ${waited}${open}, measured for ${durationInWords(day.measuredMs)}`;
 }
 
@@ -115,15 +136,37 @@ export function coverageNote(waits: WaitsResponse): string {
 }
 
 /**
+ * When the collector's today, which began at `from`, is taken to end. When the
+ * tab's own day began at that moment too, it is the tab's next midnight, which
+ * is shorter or longer than a day where the tab's clocks change that day. In a
+ * tab in the zone Agent Lookout started in, that is the collector's own next
+ * midnight. In a tab in another zone whose day began at the same moment, it is
+ * off on a day when the clocks change in one of the two zones and not the
+ * other. Otherwise today is taken to end a day after it began.
+ */
+function endOfToday(from: number): number {
+  if (startOfDay(from) !== from) return from + DAY_MS;
+  const next = new Date(from);
+  next.setDate(next.getDate() + 1);
+  next.setHours(0, 0, 0, 0);
+  return next.getTime();
+}
+
+/**
  * The totals as they stand at `at`, a moment after the answer: each wait still
  * open has gone on, and Agent Lookout gone on measuring, for the time since.
  * The page asks every 30 seconds, and the hero and Last hour move each second,
- * so between answers this moves with them. Past midnight it waits for the next
- * answer, which begins the new day.
+ * so between answers this moves with them. Past the end of today as
+ * `endOfToday` takes it, it waits for the next answer, which begins the new
+ * day. In a tab in the zone Agent Lookout started in, that end is the
+ * collector's next midnight. In a tab in another zone it can be off on a day
+ * the clocks change: where it comes before the collector's midnight, the
+ * figures move only with each answer for the rest of the day, and where it
+ * comes after, they go on past midnight until the next answer.
  */
 export function waitsAt(waits: WaitsResponse, at: number): WaitsResponse {
   const gone = at - waits.at;
-  if (gone <= 0 || startOfDay(at) !== startOfDay(waits.at) || !wasMeasured(waits.today)) {
+  if (gone <= 0 || at >= endOfToday(waits.today.from) || !wasMeasured(waits.today)) {
     return waits;
   }
   const open = new Set(

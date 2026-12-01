@@ -54,6 +54,26 @@ export function StaleNotice({ lastOkAt, now, onRetry }: StaleNoticeProps) {
   );
 }
 
+/**
+ * Shown under the header, on every view, while the page is of another version
+ * than the Agent Lookout it talks to, as a page left open while Agent Lookout
+ * was updated and started again is. Such a page can ask in a way the app no
+ * longer takes, as Stop on a page older than 0.2.31 does, so it says to reload.
+ * It is an info note, and a status a screen reader is told of, since it comes
+ * after the page has loaded.
+ */
+export function VersionNotice({ running }: { running: string }) {
+  return (
+    <div data-slot='version-notice'>
+      <Callout title='Reload this page'>
+        <p>
+          This page is from v{__APP_VERSION__}, and Agent Lookout v{running} is running.
+        </p>
+      </Callout>
+    </div>
+  );
+}
+
 const COMMAND = "font-mono text-fact";
 
 /**

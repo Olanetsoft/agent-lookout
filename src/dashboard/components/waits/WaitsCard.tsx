@@ -19,6 +19,7 @@ import {
   dayLabel,
   noWaitsLine,
   openPart,
+  todayOf,
   waitsAt,
   waitsCount,
   wasMeasured,
@@ -101,16 +102,16 @@ function Figure({
  * total and how much of the day was measured. A wait still open, today's
  * alone, is the lamp's fill at the end of the bar, as in Last hour; the rest is
  * hollow in the idle colour. A day nobody measured is hatched, with a dash.
+ * Days are the collector's, so `today` is its today, whatever the tab's zone.
  *
  * In a narrow window it is two lines: the day and its total, then the bar and
  * how much was measured. The total and how much was measured keep their
  * widths there too, so every track is as long as the others and the bars stay
  * on one scale.
  */
-function Day({ day, scale, now }: { day: WaitDay; scale: number; now: number }) {
+function Day({ day, scale, today }: { day: WaitDay; scale: number; today: string | null }) {
   const measured = wasMeasured(day);
-  const today = dayLabel(day, now) === "Today";
-  const open = openPart(day, now);
+  const open = openPart(day, today);
   const answered = day.waitedMs - open;
   return (
     <li
@@ -123,15 +124,15 @@ function Day({ day, scale, now }: { day: WaitDay; scale: number; now: number }) 
         data-part='label'
         className={cn(
           "w-waited-name shrink-0 max-mid:col-start-1 max-mid:row-start-1 max-mid:w-auto",
-          today ? "font-semibold text-ink" : "font-medium text-ink-secondary",
+          day.day === today ? "font-semibold text-ink" : "font-medium text-ink-secondary",
         )}
       >
-        {dayLabel(day, now)}
+        {dayLabel(day, today)}
       </span>
       <span
         data-part='track'
         role='img'
-        aria-label={dayInWords(day, now)}
+        aria-label={dayInWords(day, today)}
         className='relative h-2.5 min-w-0 flex-1 before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-hairline max-mid:col-start-1 max-mid:row-start-2'
       >
         {!measured ? (
@@ -181,7 +182,7 @@ function Day({ day, scale, now }: { day: WaitDay; scale: number; now: number }) 
 }
 
 /** The seven days, oldest first, each with its bar on one scale. */
-function ByDay({ period, now }: { period: WaitPeriod; now: number }) {
+function ByDay({ period, today }: { period: WaitPeriod; today: string | null }) {
   const headingId = useId();
   const longest = Math.max(0, ...period.days.map((day) => day.waitedMs));
   const scale = Math.max(LEAST_SCALE_MS, longest);
@@ -192,7 +193,7 @@ function ByDay({ period, now }: { period: WaitPeriod; now: number }) {
       </h3>
       <ul className='mt-3 grid grid-cols-1 gap-2.5'>
         {period.days.map((day) => (
-          <Day key={day.day} day={day} scale={scale} now={now} />
+          <Day key={day.day} day={day} scale={scale} today={today} />
         ))}
       </ul>
     </section>
@@ -303,7 +304,7 @@ function WaitsBody({ waits }: { waits: WaitsResponse }) {
         {coverageNote(waits)}
       </p>
       <div className='mt-6 grid grid-cols-2 gap-x-12 gap-y-7 max-wide:grid-cols-1'>
-        <ByDay period={waits.sevenDays} now={waits.at} />
+        <ByDay period={waits.sevenDays} today={todayOf(waits)} />
         <Longest waits={waits} period={period} onPeriod={setPeriod} />
       </div>
     </div>

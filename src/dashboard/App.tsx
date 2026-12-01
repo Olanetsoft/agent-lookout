@@ -1,6 +1,7 @@
 import { AnimatePresence, domMin, LazyMotion, m, MotionConfig } from "motion/react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { VersionNotice } from "@dashboard/components/dashboard/ConnectionNotices";
 import { DashboardView } from "@dashboard/components/dashboard/DashboardView";
 import { Header } from "@dashboard/components/dashboard/Header";
 import { SearchDialog } from "@dashboard/components/keyboard/SearchDialog";
@@ -15,6 +16,7 @@ import { useShowSession } from "@dashboard/hooks/dom/useShowSession";
 import { useDocumentTitle } from "@dashboard/hooks/shell/useDocumentTitle";
 import { useNewSince } from "@dashboard/hooks/data/useNewSince";
 import { useNow } from "@dashboard/hooks/data/useNow";
+import { useRunningVersion } from "@dashboard/hooks/data/useRunningVersion";
 import { useShortcuts } from "@dashboard/hooks/shell/useShortcuts";
 import { useSessionAddress, useView } from "@dashboard/hooks/shell/useView";
 import { useWaitNotifications } from "@dashboard/hooks/notifications/useWaitNotifications";
@@ -125,6 +127,11 @@ function Ground() {
  * view, because the time the log was last on screen has to outlast the
  * Overview while another view shows.
  *
+ * The version of Agent Lookout running is read here, when the page loads,
+ * again 5 seconds after each read that gets no answer, and whenever the
+ * history says it has been started again. While the page is of another
+ * version, a note under the header says, on every view, to reload it.
+ *
  * On every view, "/", Cmd+K or Ctrl+K, and the header's button open the search,
  * and "?" the sheet of shortcuts. While another dialog is open those keys are
  * left to it. Choosing a session in the search presses its Jump, on its row
@@ -136,6 +143,7 @@ export default function App({ store: providedStore }: AppProps) {
   // On every view, and with nothing drawn for it.
   useWaitNotifications(store);
   const now = useNow();
+  const running = useRunningVersion(state.history?.startedAt ?? null);
   const view = useView();
   const details = useSessionAddress();
   const [history, setHistory] = useState<HistoryMetric | null>(null);
@@ -195,6 +203,8 @@ export default function App({ store: providedStore }: AppProps) {
             onSearch={() => setSearch(true)}
           />
 
+          {running !== null && running !== __APP_VERSION__ && <VersionNotice running={running} />}
+
           <main
             ref={main}
             tabIndex={-1}
@@ -214,6 +224,7 @@ export default function App({ store: providedStore }: AppProps) {
                   onTimeRulesChanged={store.refresh}
                   snapshot={state.snapshot}
                   answering={state.snapshot?.answering ?? null}
+                  running={running}
                 />
               ) : (
                 <AnimatePresence mode='wait' initial={false}>

@@ -1126,6 +1126,135 @@ test.each([1180, 1000, 760, 620, 375])(
   },
 );
 
+test.each([1280, 375])(
+  "at %i pixels, once Agent Lookout is started again as another version, every view says under the header to reload the page",
+  async (width) => {
+    await page.viewport(width, 900);
+    // The version Agent Lookout says it is, null for no answer, and how often it was asked.
+    let running: string | null = __APP_VERSION__;
+    let reads = 0;
+    setApiHost(async (path, init) => {
+      // The notification setting goes to the same route, with keepalive. That is not a read.
+      if (path === "/api/health" && init?.keepalive !== true) {
+        reads += 1;
+        if (running === null) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ ok: true, version: running }));
+      }
+      return path === "/api/waits"
+        ? new Response(JSON.stringify(quietWaits(Date.now())))
+        : new Response("{}");
+    });
+    const notice = () => document.querySelector<HTMLElement>('[data-slot="version-notice"]');
+    const versionRow = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-slot="fact-row"]')]
+        .filter((row) => row.querySelector("dt")?.textContent === "Version")
+        .map((row) => [
+          row.querySelector("dd")?.textContent,
+          row.querySelector('[data-part="note"]')?.textContent ?? null,
+        ]);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const store = fixedStore(liveState());
+    await render(<App store={store} />);
+
+    // The page's own version is running: nothing is said.
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await settle();
+    expect(notice()).toBeNull();
+
+    // Updated with the page open. Answers from the run the page knows ask nothing again.
+    running = "99.0.0";
+    store.set(liveState());
+    await settle();
+    expect(reads).toBe(1);
+    expect(notice()).toBeNull();
+
+    // Started again: the history's start is new, and the version is read again.
+    store.set(liveState({ history: history(1, collectorStartedAt + MINUTE) }));
+    await vi.waitFor(() => expect(notice()).not.toBeNull());
+    expect(reads).toBe(2);
+    const words = `This page is from v${__APP_VERSION__}, and Agent Lookout v99.0.0 is running.`;
+    expect(notice()!.querySelector('[data-slot="callout"]')?.getAttribute("role")).toBe("status");
+    expect(notice()!.textContent).toBe(`Reload this page${words}`);
+
+    for (const view of ["overview", "sources", "settings"] as const) {
+      await userEvent.click(railLink(view));
+      await vi.waitFor(() => expect(main().dataset.view).toBe(view));
+      const box = notice()!.getBoundingClientRect();
+      // Under the header and over the view, inside the window.
+      expect(box.top, view).toBeGreaterThanOrEqual(header().getBoundingClientRect().bottom);
+      expect(box.bottom, view).toBeLessThanOrEqual(main().getBoundingClientRect().top);
+      expect(box.right, view).toBeLessThanOrEqual(window.innerWidth);
+      expect(document.documentElement.scrollWidth, view).toBeLessThanOrEqual(window.innerWidth);
+      expect(notice()!.textContent, view).toBe(`Reload this page${words}`);
+      // Nothing in it is warm: no session needs the person.
+      expect(warmPaint(notice()!), view).toEqual([]);
+    }
+    // Settings' This copy gives the version running too, with its own line under it.
+    expect(versionRow()).toEqual([
+      ["v99.0.0", `This page is from v${__APP_VERSION__}, not the version running. Reload it.`],
+    ]);
+
+    // A read that gets no answer keeps the version last read.
+    running = null;
+    store.set(liveState({ history: history(1, collectorStartedAt + 2 * MINUTE) }));
+    await vi.waitFor(() => expect(reads).toBe(3));
+    await settle();
+    expect(notice()!.textContent).toBe(`Reload this page${words}`);
+
+    // Started again as the page's own version: the note goes.
+    running = __APP_VERSION__;
+    store.set(liveState({ history: history(1, collectorStartedAt + 3 * MINUTE) }));
+    await vi.waitFor(() => expect(notice()).toBeNull());
+    expect(reads).toBe(4);
+    expect(versionRow()).toEqual([[`v${__APP_VERSION__}`, null]]);
+  },
+);
+
+test("at 320 pixels with text at 200%, This copy's version goes under its label, inside the card, with the line to reload under it", async () => {
+  await page.viewport(320, 900);
+  document.documentElement.style.fontSize = "200%";
+  onTestFinished(() => {
+    document.documentElement.style.removeProperty("font-size");
+  });
+  setApiHost(async (path, init) => {
+    if (path === "/api/health" && init?.keepalive !== true) {
+      return new Response(JSON.stringify({ ok: true, version: "0.2.33" }));
+    }
+    return path === "/api/waits"
+      ? new Response(JSON.stringify(quietWaits(Date.now())))
+      : new Response("{}");
+  });
+  atView("settings");
+  await render(<App store={fixedStore(liveState())} />);
+  const row = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="fact-row"]')].find(
+      (each) => each.querySelector("dt")?.textContent === "Version",
+    );
+  await vi.waitFor(() => expect(row()?.querySelector('[data-part="note"]')).not.toBeNull());
+  await document.fonts.ready;
+
+  const list = row()!.closest<HTMLElement>('[data-slot="fact-list"]')!;
+  const [label, value, note] = [...row()!.children].map((part) => part.getBoundingClientRect());
+  // The right edge of the card's text, inside its padding.
+  const inside =
+    list.getBoundingClientRect().right - parseFloat(getComputedStyle(list).paddingRight);
+  // The words themselves, which can run past the box they are in.
+  const words = document.createRange();
+  words.selectNodeContents(row()!.children[1]!);
+  const version = words.getBoundingClientRect();
+
+  expect(row()!.children[1]!.textContent).toBe("v0.2.33");
+  expect(version.width).toBeGreaterThan(0);
+  expect(version.left).toBeGreaterThanOrEqual(list.getBoundingClientRect().left);
+  expect(version.right).toBeLessThanOrEqual(inside + 0.5);
+  // Under its label, at the right, and the line to reload under both.
+  expect(value!.top).toBeGreaterThanOrEqual(label!.bottom);
+  expect(value!.right).toBeCloseTo(inside, 0);
+  expect(note!.top).toBeGreaterThanOrEqual(value!.bottom);
+  expect(note!.right).toBeLessThanOrEqual(inside + 0.5);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
 test.each([1180, 1000, 760, 620, 375])(
   "at %i pixels wide in the Mac app's window, the window's buttons sit on the rail's top cell, the chrome moves the window, and nothing runs off the side",
   async (width) => {
@@ -1943,14 +2072,16 @@ test("pressing the button in Settings tells the app at once, in one request that
   const told: [string, string | null, boolean][] = [];
   setApiHost(async (path, init) => {
     // The Email, Webhook, ntfy, Pushover and Pull requests cards read whether they are
-    // set up, and the Time rules card what they are. Those reads are not the news here.
+    // set up, the Time rules card what they are, and the page which version runs,
+    // without keepalive. Those reads are not the news here.
     if (
       path === "/api/email" ||
       path === "/api/webhook" ||
       path === "/api/ntfy" ||
       path === "/api/pushover" ||
       path === "/api/pull-requests" ||
-      path === "/api/settings"
+      path === "/api/settings" ||
+      (path === "/api/health" && init?.keepalive !== true)
     ) {
       return new Response("{}");
     }
@@ -2001,7 +2132,8 @@ test("finished switched on in Settings tells the app at once, and a session that
       path === "/api/ntfy" ||
       path === "/api/pushover" ||
       path === "/api/pull-requests" ||
-      path === "/api/settings"
+      path === "/api/settings" ||
+      (path === "/api/health" && init?.keepalive !== true)
     ) {
       return new Response("{}");
     }
@@ -2136,9 +2268,13 @@ test.each(["Not now", "Turn on"])(
   async (button) => {
     notificationsFor(false);
     const sent: string[] = [];
+    // The paths asked with keepalive, as a change of the setting is told to the app.
+    // The page's reads of the running version go to /api/health too, without it.
+    const outliving: string[] = [];
     setApiHost(async (path, init) => {
       const body = typeof init?.body === "string" ? init.body : "";
       sent.push(`${path} ${JSON.stringify([...new Headers(init?.headers)])} ${body}`);
+      if (init?.keepalive === true) outliving.push(path);
       return path === "/api/waits"
         ? new Response(JSON.stringify(quietWaits(Date.now())))
         : new Response("{}");
@@ -2153,11 +2289,11 @@ test.each(["Not now", "Turn on"])(
     } else {
       expect(localStorage.getItem(NOTIFICATIONS_STORAGE_KEY)).toBe("on");
       // The app is told the setting changed, as from the card.
-      await vi.waitFor(() =>
-        expect(sent.some((each) => each.startsWith("/api/health"))).toBe(true),
-      );
+      await vi.waitFor(() => expect(outliving).toContain("/api/health"));
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
+    // Not now leaves the setting as it was, so there is nothing to tell.
+    if (button === "Not now") expect(outliving).toEqual([]);
 
     for (const word of ["notNow", "stopped", NOTIFICATION_ASK_STORAGE_KEY]) {
       expect(sent.filter((each) => each.includes(word))).toEqual([]);

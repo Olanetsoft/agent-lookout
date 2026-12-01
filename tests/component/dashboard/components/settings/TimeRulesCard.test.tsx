@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { ACTION_HEADER } from "@core/api";
 import { DEFAULT_TIME_RULES, type TimeRules } from "@core/time-rules/timeRules";
 import { TimeRulesCard } from "@dashboard/components/settings/TimeRulesCard";
+import { TIME_RULES_RETRY_MS } from "@dashboard/hooks/settings/useTimeRules";
 import { setApiHost } from "@dashboard/lib/api/apiHost";
 import { LEAVE_OUT, REMIND_AGAIN } from "@dashboard/lib/time-rules/timeRulesFields";
 import { rgbOf, warmPaint } from "@tests/support/browser/colours";
@@ -18,6 +19,8 @@ let changes: { action: string | null; body: TimeRules }[];
 /** Whether the app answers at all, and whether it takes a change. */
 let answering: boolean;
 let refusing: string | null;
+/** How many times the card asked for the rules. */
+let reads: number;
 
 beforeEach(() => {
   held = DEFAULT_TIME_RULES;
@@ -25,7 +28,9 @@ beforeEach(() => {
   changes = [];
   answering = true;
   refusing = null;
+  reads = 0;
   setApiHost(async (path, init) => {
+    if (path !== "/api/settings/time-rules") reads += 1;
     if (!answering) throw new TypeError("Failed to fetch");
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), {
@@ -505,6 +510,53 @@ test("before the app has answered the card says nothing, and when it cannot be r
   await expect.element(card().getByText("The time rules could not be read.")).toBeVisible();
   expect(state.getAttribute("aria-live")).toBe("polite");
   expect(card().getByRole("radiogroup").elements()).toHaveLength(0);
+});
+
+test("after a read that got no answer, the rules are read again until the app answers, and then shown", async () => {
+  // Only the card's timer is faked, so the test says when it runs.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  answering = false;
+  held = ALL_ON;
+  await render(<TimeRulesCard />);
+  await vi.waitFor(() =>
+    expect(card().element().textContent).toContain("The time rules could not be read."),
+  );
+  expect(reads).toBe(1);
+
+  // Still no answer: it asks once more, and says so again.
+  await vi.advanceTimersByTimeAsync(TIME_RULES_RETRY_MS);
+  expect(reads).toBe(2);
+  expect(card().element().textContent).toContain("The time rules could not be read.");
+
+  answering = true;
+  await vi.advanceTimersByTimeAsync(TIME_RULES_RETRY_MS);
+  await vi.waitFor(() =>
+    expect(
+      card()
+        .getByRole("radiogroup", { name: "Quiet hours" })
+        .getByRole("radio", { name: "On" })
+        .element()
+        .getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  expect(card().element().textContent).not.toContain("could not be read");
+
+  // Once answered it is not read again: what follows comes from the snapshots.
+  await vi.advanceTimersByTimeAsync(TIME_RULES_RETRY_MS * 3);
+  expect(reads).toBe(3);
+  vi.useRealTimers();
+
+  // And a change is made of the rules it read.
+  await card()
+    .getByRole("radiogroup", { name: "Mark idle sessions stale" })
+    .getByRole("radio", { name: "Off" })
+    .click();
+  await vi.waitFor(() =>
+    expect(lastChange()).toEqual({ ...ALL_ON, idle: { on: false, hours: 48 } }),
+  );
 });
 
 test("the fields are the recessed well of the switches, in ink with numerals that keep their width", async () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { WaitDay, WaitPeriod, WaitsResponse } from "@core/api";
 import { setApiHost } from "@dashboard/lib/api/apiHost";
@@ -9,6 +9,7 @@ import {
   fetchWaitTotals,
   noWaitsLine,
   openPart,
+  todayOf,
   waitsAt,
   waitsCount,
 } from "@dashboard/lib/sessions/waitTotals";
@@ -20,6 +21,9 @@ const at = (day: number, hours: number, minutes = 0) =>
   new Date(2026, 9, day, hours, minutes).getTime();
 
 const NOW = at(6, 15);
+
+/** The collector's today, as its answer at `NOW` names it. */
+const TODAY = "2026-10-06";
 
 function day(n: number, overrides: Partial<WaitDay> = {}): WaitDay {
   return {
@@ -71,23 +75,53 @@ describe("the words", () => {
   });
 
   test("a day is today, yesterday, or its weekday and date", () => {
-    expect(dayLabel(day(6), NOW)).toBe("Today");
-    expect(dayLabel(day(5), NOW)).toBe("Yesterday");
-    expect(dayLabel(day(3), NOW)).not.toMatch(/day$/);
-    expect(dayLabel(day(3), NOW, true)).toMatch(/3/);
+    expect(dayLabel(day(6), TODAY)).toBe("Today");
+    expect(dayLabel(day(5), TODAY)).toBe("Yesterday");
+    expect(dayLabel(day(3), TODAY)).not.toMatch(/day$/);
+    expect(dayLabel(day(3), TODAY, true)).toMatch(/3/);
+  });
+
+  test("a day is named from its own date, and today and yesterday are the collector's, whatever the tab's zone", () => {
+    // Its midnight an hour before the tab's, as from a collector a zone east, or an hour after.
+    const east = day(3, { from: at(3, 0) - HOUR });
+    const west = day(3, { from: at(3, 1) });
+    // Noon on the tab's clock is that date in any zone the tab may be in.
+    const third = (options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat(undefined, options).format(new Date(2026, 9, 3, 12));
+    for (const each of [east, west]) {
+      expect(dayLabel(each, TODAY)).toBe(
+        third({ weekday: "short", month: "short", day: "numeric" }),
+      );
+      expect(dayLabel(each, TODAY, true)).toBe(
+        third({ weekday: "long", month: "long", day: "numeric" }),
+      );
+      expect(dayLabel(each, "2026-10-03")).toBe("Today");
+      expect(dayLabel(each, "2026-10-04")).toBe("Yesterday");
+    }
+    // Yesterday across the end of a month and of a year.
+    expect(dayLabel({ day: "2026-09-30" }, "2026-10-01")).toBe("Yesterday");
+    expect(dayLabel({ day: "2026-12-31" }, "2027-01-01")).toBe("Yesterday");
+    // With no today known, no day is today.
+    expect(dayLabel(day(6), null)).not.toBe("Today");
+  });
+
+  test("the collector's today is the day its answer ends in", () => {
+    expect(todayOf(waits({ today: period({ days: [day(6)] }) }))).toBe(TODAY);
+    expect(todayOf(waits({ sevenDays: period({ days: [day(4), day(5)] }) }))).toBe("2026-10-05");
+    expect(todayOf(waits())).toBeNull();
   });
 
   test("a day's bar in words says how long, how many, whether one still waits and how much was measured", () => {
     expect(
       dayInWords(
         day(6, { waitedMs: 42 * MINUTE, openMs: MINUTE, waits: 6, measuredMs: 9 * HOUR }),
-        NOW,
+        TODAY,
       ),
     ).toBe("Today: waited 42 minutes in 6 waits, still waiting, measured for 9 hours");
-    expect(dayInWords(day(5, { measuredMs: HOUR }), NOW)).toBe(
+    expect(dayInWords(day(5, { measuredMs: HOUR }), TODAY)).toBe(
       "Yesterday: no session waited, measured for 1 hour",
     );
-    expect(dayInWords(day(5), NOW)).toBe("Yesterday: not measured");
+    expect(dayInWords(day(5), TODAY)).toBe("Yesterday: not measured");
   });
 
   test("only today's bar has an open part: a wait open since yesterday is answered there, and says nothing of still waiting", () => {
@@ -97,10 +131,22 @@ describe("the words", () => {
       waits: 1,
       measuredMs: HOUR,
     });
-    expect(openPart(yesterday, NOW)).toBe(0);
-    expect(openPart(day(6, { openMs: 20 * MINUTE }), NOW)).toBe(20 * MINUTE);
-    expect(dayInWords(yesterday, NOW)).toBe(
+    expect(openPart(yesterday, TODAY)).toBe(0);
+    expect(openPart(day(6, { openMs: 20 * MINUTE }), TODAY)).toBe(20 * MINUTE);
+    expect(dayInWords(yesterday, TODAY)).toBe(
       "Yesterday: waited 30 minutes in 1 wait, measured for 1 hour",
+    );
+    // Today's is open by its date alone: its midnight can be the tab's yesterday.
+    const today = day(6, {
+      from: at(6, 0) - HOUR,
+      waitedMs: 30 * MINUTE,
+      openMs: 20 * MINUTE,
+      waits: 1,
+      measuredMs: HOUR,
+    });
+    expect(openPart(today, TODAY)).toBe(20 * MINUTE);
+    expect(dayInWords(today, TODAY)).toBe(
+      "Today: waited 30 minutes in 1 wait, still waiting, measured for 1 hour",
     );
   });
 
@@ -207,6 +253,45 @@ describe("waitsAt", () => {
     const unmeasured = waits({ today: period({ measuredMs: 0 }) });
     expect(waitsAt(unmeasured, NOW + MINUTE)).toBe(unmeasured);
   });
+
+  test("open waits go on until the collector's next midnight, not the tab's", () => {
+    // A collector a zone east: its day ends at 23:00 on the tab's clock.
+    const east = { ...open, today: { ...open.today, from: at(6, 0) - HOUR } };
+    expect(waitsAt(east, at(6, 22, 59)).today.openMs).toBe(10 * MINUTE + 7 * HOUR + 59 * MINUTE);
+    expect(waitsAt(east, at(6, 23, 30))).toBe(east);
+    // A collector a zone west: its day goes on to 01:00 on the tab's next day.
+    const west = { ...open, today: { ...open.today, from: at(6, 1) } };
+    expect(waitsAt(west, at(7, 0, 30)).today.openMs).toBe(10 * MINUTE + 9 * HOUR + 30 * MINUTE);
+    expect(waitsAt(west, at(7, 1, 30))).toBe(west);
+  });
+
+  // New York's clocks go back on November 1, 2026, and forward on March 8.
+  test.each([
+    { month: 10, date: 1, hours: 25 },
+    { month: 2, date: 8, hours: 23 },
+  ])(
+    "in a tab in the collector's own zone, open waits go on to its next midnight on a day of $hours hours",
+    ({ month, date, hours }) => {
+      const zoneBefore = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      vi.stubEnv("TZ", "America/New_York");
+      try {
+        const from = new Date(2026, month, date).getTime();
+        const answer = { ...open, at: from + 12 * HOUR, today: { ...open.today, from } };
+        const midnight = new Date(2026, month, date + 1).getTime();
+        expect(midnight - from).toBe(hours * HOUR);
+        // Half an hour before the next midnight, and half an hour after.
+        expect(waitsAt(answer, midnight - 30 * MINUTE).today.openMs).toBe(
+          10 * MINUTE + (hours - 12) * HOUR - 30 * MINUTE,
+        );
+        expect(waitsAt(answer, midnight + 30 * MINUTE)).toBe(answer);
+      } finally {
+        // Node on Windows keeps the zone it was last given when `TZ` is
+        // deleted, so the zone in force before is given again first.
+        vi.stubEnv("TZ", zoneBefore);
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 });
 
 describe("fetchWaitTotals", () => {
