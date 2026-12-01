@@ -1039,7 +1039,7 @@ describe("git filter-branch's filters, git daemon's hook and git instaweb's serv
   });
 });
 
-describe("npm's editor and browser", () => {
+describe("npm's editor, and not its browser", () => {
   test.each([
     ["npm edit lodash --editor=./x.sh"],
     ["npm edit lodash --editor ./x.sh"],
@@ -1058,16 +1058,6 @@ describe("npm's editor and browser", () => {
     ["npm edit lodash --EDITOR ./x.sh"],
     ["npm config edit --EDITOR=./x.sh"],
     ["npm test -- --EDITOR=./x.sh"],
-    // npm 8 to 11 open the address with the system's own opener whatever --browser names, but it counts given a name.
-    ["npm docs --browser=./x.sh"],
-    ["npm docs lodash --browser ./x.sh"],
-    ["npm docs --br=./x.sh"],
-    ["npm bugs -browser=./x.sh"],
-    ["npm repo --no-browser=./x.sh"],
-    ["npm fund lodash --brow ./x.sh"],
-    ["npm --browser=./x.sh docs"],
-    ["npm docs --BROWSER=./x.sh"],
-    ["npm run docs --Browser=./x.sh"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
@@ -1090,7 +1080,14 @@ describe("npm's editor and browser", () => {
     ["npm run amend -- --no-edit"],
     ["npm test -- --no-edit"],
     ["npm test --no-call=./x.sh"],
-    // --no-browser, --browser=false and --browser=true print the address or open the system's own opener.
+    // npm 8 to 11 read any text given to --browser as true, the system's own opener, so it never runs a program it names.
+    ["npm docs --browser=./x.sh"],
+    ["npm docs lodash --browser ./x.sh"],
+    ["npm docs --br=./x.sh"],
+    ["npm bugs -browser=./x.sh"],
+    ["npm repo --no-browser=./x.sh"],
+    ["npm --browser=./x.sh docs"],
+    ["npm run docs --Browser=./x.sh"],
     ["npm docs lodash --no-browser"],
     ["npm docs lodash --browser=false"],
     ["npm docs lodash --browser false"],
@@ -1101,7 +1098,6 @@ describe("npm's editor and browser", () => {
     ["npm fund --no-browser --json"],
     ["npm help install --no-browser"],
     ["npm install --browser"],
-    // After the -- that ends npm's options, the test runner's own.
     ["npm test -- --browser=firefox"],
     ["npm run e2e -- --browser=chromium"],
     ["npm run e2e --- --browser=chromium"],

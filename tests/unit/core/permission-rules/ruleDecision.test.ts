@@ -501,15 +501,12 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
-  test("npm's editor, and its browser before the -- that ends its options", () => {
+  test("npm's editor, in any capitals, and not its browser", () => {
     const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
     for (const [prefix, command] of [
       ["npm edit:*", "npm edit lodash --editor=./x.sh"],
       ["npm edit:*", "npm edit lodash --ed ./x.sh"],
       ["npm run:*", "npm run commit --editor=./x.sh"],
-      ["npm docs:*", "npm docs --browser=./x.sh"],
-      ["npm docs:*", "npm docs lodash --br ./x.sh"],
-      ["npm bugs:*", "npm bugs --no-browser=./x.sh"],
       // In other capitals, or with `_`, npm hands them on to a script's npm, which reads them.
       ["npm test:*", "npm test --EDITOR=./x.sh"],
       ["npm run commit:*", "npm run commit --Editor=./x.sh"],
@@ -530,6 +527,9 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["npm docs:*", "npm docs lodash --no-browser"],
       ["npm docs:*", "npm docs lodash --browser=false"],
       ["npm fund:*", "npm fund --no-browser"],
+      // npm 8 to 11 read any text given to --browser as true, the system's own opener.
+      ["npm docs:*", "npm docs --browser=./x.sh"],
+      ["npm bugs:*", "npm bugs --no-browser=./x.sh"],
     ] as const) {
       expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
         decision: "allow",
