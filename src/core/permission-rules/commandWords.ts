@@ -325,16 +325,39 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
 /**
  * The options through which a program runs another program named in them:
  * `go test -exec=./x`, `go build -toolexec`, `npm test --script-shell=./x`,
- * `git -c core.pager=./x log`, `git push --exec=./x`. Written without their
- * dashes, as an option is found with one dash or two, and with or without `=`
- * and a value. Compared in their own capitals: git's `-C`, which names a
- * folder, is not its `-c`.
+ * `git -c core.pager=./x log`, `git push --exec=./x`,
+ * `git grep --open-files-in-pager=./x`, `git difftool --extcmd=./x`. Written
+ * without their dashes, as an option is found with one dash or two, and with
+ * or without `=` and a value. Compared in their own capitals: git's `-C`,
+ * which names a folder, is not its `-c`.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
-  git: ["c", "config-env", "exec", "exec-path", "receive-pack", "upload-pack"],
+  git: [
+    "c",
+    "config-env",
+    "exec",
+    "exec-path",
+    "extcmd",
+    "open-files-in-pager",
+    "receive-pack",
+    "upload-pack",
+  ],
   go: ["exec", "toolexec", "vettool"],
   npm: ["call", "node-options", "script-shell"],
 };
+
+/**
+ * The `no-` npm takes before an option's name, any number of times and in
+ * any capitals, and after which it still takes the option's value:
+ * `npm test --no-script-shell=./x` runs `./x`.
+ */
+const NPM_NO = /^(?:no-)+/i;
+
+/**
+ * What in a word of a go command names the program its linker runs, in
+ * `-ldflags=-extld=./x`, `-ldflags all=-extld=./x` or with `-extldflags`.
+ */
+const GO_LINKER = "-extld";
 
 /**
  * The programs that take any start of a long option's name that no other
@@ -351,20 +374,25 @@ const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letter
 /**
  * The one-letter options through which a git subcommand runs a program, which
  * git takes attached to their value or after other letters too: `git clone -u
- * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`. Each is read
- * after its subcommand only, as `git push -u` and `git add -u` are ordinary.
+ * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`, `git difftool
+ * -yx ./x`, `git grep -O./x`. Each is read after its subcommand only, as `git
+ * push -u` and `git add -u` are ordinary, and in its own capitals, as `git grep
+ * -o` is.
  */
 const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["clone", "cu"],
+  ["difftool", "x"],
+  ["grep", "O"],
   ["rebase", "x"],
 ]);
 
 /**
  * Whether a command's words hold an option through which its program runs
- * another, whole or shortened as the program takes it, but never the `--`
- * that ends the options, whose name is empty. A git subcommand is found
- * wherever its word is, in any capitals, and in a program named for it, such
- * as `git-clone`, which refuses more than it must.
+ * another, whole or shortened as the program takes it, for npm after any
+ * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
+ * is empty; or, for go, a word that names its linker's program (`GO_LINKER`).
+ * A git subcommand is found wherever its word is, in any capitals, and in a
+ * program named for it, such as `git-clone`, which refuses more than it must.
  */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
@@ -379,9 +407,11 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   let letters = lettersOf(named.replace(/^git-/, ""));
   return rest.some((word) => {
     letters += lettersOf(word);
+    if (program === "go" && word.includes(GO_LINKER)) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
-    const [name = ""] = bare.split("=");
+    const [written = ""] = bare.split("=");
+    const name = program === "npm" ? written.replace(NPM_NO, "") : written;
     if (options.includes(name)) return true;
     const dashes = word.length - bare.length;
     if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;

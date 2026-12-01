@@ -406,6 +406,16 @@ describe("allow rules that could change the rules are refused when written", () 
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "git fetch --upload-pac=./x:*" }),
     ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({
+        decision: "allow",
+        tool: "Bash",
+        command: "npm test --no-script-shell=./x.sh:*",
+      }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "git grep -O./x.sh:*" }),
+    ).toMatch(/runs another program/);
     expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
   });
 });

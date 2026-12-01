@@ -773,6 +773,31 @@ describe("an option through which a program runs another", () => {
   });
 
   test.each([
+    // npm takes any number of `no-`, in any capitals, and still the value after `=`.
+    ["npm test --no-script-shell=./x.sh"],
+    ["npm test -no-script-shell=./x.sh"],
+    ["npm test --no-no-script-s=./x.sh"],
+    ["npm test --NO-no-script-shell=./x.sh"],
+    ["npm test --no-node-options=--require=./y.js"],
+    ["npm test --no-no-node-o=--require=./y.js"],
+    // git grep's pager and git difftool's command.
+    ["git grep -O./x.sh needle"],
+    ["git grep -iO./x.sh needle"],
+    ["git grep --open-files-in-pager=./x.sh needle"],
+    ["git grep --open=./x.sh needle"],
+    ["git difftool -x ./x.sh"],
+    ["git difftool -yx./x.sh"],
+    ["git difftool --extcmd=./x.sh"],
+    // The program go's linker runs.
+    ["go build -ldflags=-extld=./x.sh ."],
+    ["go build -ldflags=all=-extld=./x.sh ."],
+    ["go build -ldflags all=-extld=./x.sh ."],
+    ["go test -ldflags -extld=./x.sh ."],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
     ["git log -- x"],
     ["git ls-files -co --exclude-standard"],
     ["git push -u origin main"],
@@ -781,6 +806,11 @@ describe("an option through which a program runs another", () => {
     ["git clone --depth 1 origin"],
     ["npm test -- --watch"],
     ["npm test -w demo"],
+    ["npm test --no-audit"],
+    ["git grep -o needle"],
+    ["git diff -Oorder.txt"],
+    ["git clean -fdx"],
+    ["go build -ldflags=-s -o out ."],
   ])("%s is not, as no start of such an option is in it", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(false);
   });
