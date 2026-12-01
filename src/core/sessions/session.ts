@@ -848,6 +848,36 @@ export function keptUnread<T>(
     .slice(0, MAX_KEPT_UNREAD);
 }
 
+/**
+ * The most sessions kept, all together, in the last answers of a source's
+ * ways of reading that a poll did not read: as many as one machine lists.
+ */
+export const MAX_KEPT_ASIDE = MAX_REMOTE_SESSIONS;
+
+/**
+ * Of the last answers kept of a source's ways of reading, in the order they
+ * were last read, the oldest first, with how many sessions each holds: the
+ * ways to let go, least lately read first, until those not read now hold
+ * `MAX_KEPT_ASIDE` sessions at most, each way counting as one more. A way let
+ * go is a baseline again when it is read. Without this, another machine that
+ * names a new part on every poll would have each part's sessions kept for good.
+ */
+export function waysToLetGo(
+  kept: Iterable<readonly [string, number]>,
+  reading: Iterable<string>,
+): string[] {
+  const read = new Set(reading);
+  const aside = [...kept].filter(([way]) => !read.has(way));
+  let held = aside.reduce((total, [, count]) => total + count + 1, 0);
+  const gone: string[] = [];
+  for (const [way, count] of aside) {
+    if (held <= MAX_KEPT_ASIDE) break;
+    gone.push(way);
+    held -= count + 1;
+  }
+  return gone;
+}
+
 export interface SessionsSnapshot {
   generatedAt: number;
   sources: SourceHealth[];

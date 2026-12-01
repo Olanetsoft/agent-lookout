@@ -2,6 +2,7 @@ import {
   isPartKey,
   keptUnread,
   readWays,
+  waysToLetGo,
   withoutWaitingText,
   type ReadWays,
   type Session,
@@ -264,7 +265,9 @@ export interface ChangeMemory {
    * sources, as `readWays` keys them), every session at the last answer read
    * that way, by id. A source, or a way of reading, that has never answered
    * so is absent. Each is kept without what it was asking, which belongs to
-   * its wait alone.
+   * its wait alone. The ways are in the order they were last read, and those
+   * not read lately are kept only up to `MAX_KEPT_ASIDE` sessions
+   * (`waysToLetGo`).
    */
   seen: ReadonlyMap<SourceId, ReadonlyMap<string, ReadonlyMap<string, Session>>>;
   /**
@@ -480,7 +483,13 @@ export function sessionChanges(memory: ChangeMemory, snapshot: SessionsSnapshot)
   const lost = new Map(memory.lost);
   for (const [source, { read }] of answers) {
     const ways = new Map(memory.seen.get(source));
-    for (const [way, sessions] of read) ways.set(way, sessions);
+    for (const [way, sessions] of read) {
+      // Last, as the one read most lately.
+      ways.delete(way);
+      ways.set(way, sessions);
+    }
+    const counts = [...ways].map(([way, sessions]) => [way, sessions.size] as const);
+    for (const way of waysToLetGo(counts, read.keys())) ways.delete(way);
     seen.set(source, ways);
 
     const known = overNow.get(source) as Map<string, OverEvent>;

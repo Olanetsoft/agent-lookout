@@ -707,10 +707,12 @@ describe("readRemoteSnapshot", () => {
         sessions: [],
       }).notRead;
       expect(fit).toHaveLength(MAX_REMOTE_PARTS);
+      // A source read whole is not named, past the limit either.
       const past = read({
         generatedAt: NOW,
         sources: [
           hermesThere(parts(MAX_REMOTE_PARTS - 1, "hermes-agent")),
+          sourceThere("gemini-cli", "ok"),
           crushThere,
           sourceThere("codex", "error"),
         ],
@@ -729,6 +731,7 @@ describe("readRemoteSnapshot", () => {
             sources: [
               hermesThere(parts(MAX_REMOTE_PARTS, "hermes-agent")),
               sourceThere("claude-code", "ok"),
+              sourceThere("gemini-cli", "ok"),
             ],
             sessions: [waitingThere(), waitingThere({ id: "claude-code:b" })],
           },
