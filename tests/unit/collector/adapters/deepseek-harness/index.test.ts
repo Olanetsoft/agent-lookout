@@ -1070,7 +1070,7 @@ describe("ps", () => {
   });
 
   test.each(["MainThread", "node-MainThread"])(
-    "on Linux, a Node.js shown as %s, as from 23.8 and 25, keeps a session it may write from showing as finished",
+    "on Linux, a Node.js shown as %s, as from 23.8 and 25.5, keeps a session it may write from showing as finished",
     async (name) => {
       const files = memoryFiles();
       plain(files, headerLine() + batch(line.turnStart(0, T)), { mtimeMs: T });

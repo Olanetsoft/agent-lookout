@@ -22,7 +22,7 @@ import type { RunPs } from "../antigravity/cli/agyProcesses.ts";
  * Its command `dsh` is a Node.js script that names no title, so `ps` shows
  * it as `node` (apps/cli/src/bin.ts). On Linux `ps` shows a process by its
  * main thread's name, which Node.js sets to `MainThread` from 23.8 and to
- * `node-MainThread` from 25, so those count there too. Its desktop app, and
+ * `node-MainThread` from 25.5, so those count there too. Its desktop app, and
  * the host that app starts from the same program, show as `DeepSeek Harness`
  * (apps/desktop/scripts/electron-builder-config.mjs:119, apps/desktop/src/
  * main.ts:210, host-process.ts:211-224). On Linux the desktop app's program
@@ -56,7 +56,7 @@ export const DSH_TABLE_ARGS = ["-A", "-o", "pid=,lstart=,comm="] as const;
 
 /** The names of the programs that could write a session: its command's and its desktop app's. */
 export const NODE_PROGRAMS: ReadonlySet<string> = new Set(["node", "nodejs"]);
-/** On Linux, the names `ps` shows Node.js by once it names its main thread: from 23.8, and from 25. */
+/** On Linux, the names `ps` shows Node.js by once it names its main thread: from 23.8, and from 25.5. */
 export const NODE_THREAD_NAMES: ReadonlySet<string> = new Set(["MainThread", "node-MainThread"]);
 export const DESKTOP_PROGRAMS: ReadonlySet<string> = new Set([
   "DeepSeek Harness",

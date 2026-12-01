@@ -288,7 +288,7 @@ describe("the names a table is read for", () => {
     );
   });
 
-  test("on Linux, take Node.js by the names procps shows once it names its main thread, as from 23.8 and 25", async () => {
+  test("on Linux, take Node.js by the names procps shows once it names its main thread, as from 23.8 and 25.5", async () => {
     expect(NODE_THREAD_NAMES).toEqual(new Set(["MainThread", "node-MainThread"]));
     expect(dshNamesFor("linux")).toEqual({
       backing: DESKTOP_PROGRAMS,
