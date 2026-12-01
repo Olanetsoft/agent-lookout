@@ -456,7 +456,27 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
+    expect(shellCommandWords('echo $(echo a;# )\nFOO="a b" git push --force\n)')).toContainEqual([
+      "echo",
+      "$(echo a;# )",
+    ]);
     expect(shellCommandWords("echo $(echo $[1+(2)])")).toContainEqual(["echo", "$[1+(2)]"]);
+  });
+
+  test("where bash ends a $( ) inside a comment or a here-document's lines, the line is read as zsh ends it too", () => {
+    // bash ends each $( ) at the ) after 1, and zsh past the comment or the here-document.
+    for (const command of [
+      "msg=$(cat <<'EOF'\nFix two bugs:\n1) don't drop words\nEOF\n)\nFOO=\"a b\" git push --force",
+      'echo $(:;# 1) don\'t\nFOO="a b" git push --force\n)',
+      "echo \"$(\n  # 1) push the branch\n  FOO='a b' git push --force\n)\"",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // Inside double quotes bash ends the $( ) at its first ) and the quotes at the next ", and runs
+    // the line after them, though when it runs the $( ) the # begins a comment.
+    expect(
+      shellCommandWords('echo "$(: # )\n"\nFOO="a b" git push --force; echo "b)"'),
+    ).toContainEqual(["git", "push", "--force"]);
   });
 
   test("backticks end at the next backtick not escaped, whatever is left open inside", () => {

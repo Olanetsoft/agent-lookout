@@ -1215,8 +1215,9 @@ function zshPastPart(
  * quoted one; an unclosed quote runs to the end; and the variables set
  * before a command, `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that
  * begins a clause and a group's braces are passed over. A line with a `${ }`, arithmetic or
- * a subscript, or a `$( )` that bash ends where this reading would not,
- * which zsh may read otherwise than bash, is read again as zsh reads it,
+ * a subscript, or a `$( )` that bash ends where this reading would not or
+ * inside a comment or a here-document's lines, which zsh may read
+ * otherwise than bash, is read again as zsh reads it,
  * and the commands of both readings are kept (`zshPastPart`). A word with
  * a space in it, after a program that runs another, as in `bash -c '…'`, is
  * read as a line of its own too, with the substitutions in it already read
@@ -1272,7 +1273,11 @@ interface Reading {
   commands: string[][];
   /** The words to read as lines of their own, after a program that runs another. */
   runLines: string[];
-  /** Whether the line holds a `${ }`, arithmetic or an array's subscript, which zsh may read otherwise than bash. */
+  /**
+   * Whether zsh may read the line otherwise than bash: it holds a `${ }`,
+   * arithmetic or an array's subscript, or bash ends a `$( )` or backticks
+   * where this reading would not, or inside a comment or a here-document's lines.
+   */
   zshMayDiffer: boolean;
 }
 
@@ -1471,22 +1476,22 @@ function readAs(command: string, shell: Shell): Reading {
   /** Goes past the lines of the here-documents begun on the line that just ended, though not past where the frame ends. */
   const skipHeres = () => {
     for (const { end, tabs } of heres) {
-      while (at < frame.limit) {
+      let ended = false;
+      while (at < frame.limit && !ended) {
         const lineEnd = command.indexOf("\n", at);
         const stop = lineEnd === -1 ? command.length : lineEnd;
         const line = command.slice(at, stop);
         const bare = tabs ? line.replace(/^\t+/, "") : line;
-        if (bare === end) {
-          at = stop + 1;
-          break;
-        }
-        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
-        if (frame.end === ")" && bare.startsWith(`${end})`)) {
-          at = stop - bare.length + end.length;
-          break;
-        }
+        ended = bare === end;
         at = stop + 1;
+        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
+        if (!ended && frame.end === ")" && bare.startsWith(`${end})`)) {
+          at = stop - bare.length + end.length;
+          ended = true;
+        }
       }
+      // Where bash ends a `$( )` or backticks among its lines, zsh ends it past them.
+      if (!ended && frame.limit < command.length) zshMayDiffer = true;
     }
     // Where a `$( )` or backticks end, here-documents begun inside take no more lines.
     at = Math.min(at, frame.limit);
@@ -1564,7 +1569,10 @@ function readAs(command: string, shell: Shell): Reading {
       at += 1;
     } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
       const lineEnd = command.indexOf("\n", at);
-      at = Math.min(lineEnd === -1 ? command.length : lineEnd, frame.limit);
+      const stop = lineEnd === -1 ? command.length : lineEnd;
+      // Where bash ends a `$( )` or backticks inside the comment, zsh ends it past the comment.
+      if (stop > frame.limit) zshMayDiffer = true;
+      at = Math.min(stop, frame.limit);
     } else if (char === "\n") {
       endCommand(true);
       at += 1;
