@@ -914,6 +914,73 @@ describe("its caps", () => {
     expect(sessions[0]).toMatchObject({ id: ID, status: "unknown" });
   });
 
+  test(`a session that needed you at the last poll stays among the ${MAX_SESSIONS} shown, however many were written since`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(
+      files,
+      headerLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { mtimeMs: NOW - MINUTE },
+    );
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    expect((await adapter.poll()).sessions).toMatchObject([{ id: ID, status: "needs-you" }]);
+    clock.advance(10 * SECOND);
+    for (let n = 0; n < MAX_SESSIONS; n++) {
+      const id = sessionIdOf(n + 100);
+      plain(files, headerLine({ id }) + batch(...endedTurn(0, T)), { id, mtimeMs: NOW + n * 10 });
+    }
+    const { sessions } = await adapter.poll();
+    expect(sessions).toHaveLength(MAX_SESSIONS);
+    expect(sessions[0]).toMatchObject({ id: ID, status: "needs-you", statusSince: T + 2 });
+    // The oldest of the newer ones gives way to it.
+    expect(sessions.map((one) => one.id)).not.toContain(`deepseek-harness:${sessionIdOf(100)}`);
+  });
+
+  test(`a subagent's wait stays among the ${MAX_CHILD_LOGS} subagents' logs read, however many were written since`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(files, headerLine() + batch(...endedTurn(0, T)), { mtimeMs: NOW - 2 * MINUTE });
+    plain(
+      files,
+      childHeaderLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { id: CHILD_ID, mtimeMs: NOW - MINUTE },
+    );
+    // Another session, with subagents of its own at work.
+    const other = sessionIdOf(400);
+    plain(files, headerLine({ id: other }) + batch(...endedTurn(0, T)), {
+      id: other,
+      mtimeMs: NOW - 3 * MINUTE,
+    });
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    expect((await adapter.poll()).sessions).toMatchObject([
+      { id: ID, status: "needs-you" },
+      { id: `deepseek-harness:${other}` },
+    ]);
+    clock.advance(10 * SECOND);
+    for (let n = 0; n < MAX_CHILD_LOGS; n++) {
+      const id = sessionIdOf(n + 500);
+      plain(files, childHeaderLine(id, other) + batch(line.turnStart(0, T)), {
+        id,
+        mtimeMs: NOW + n * 10,
+      });
+    }
+    const { sessions } = await adapter.poll();
+    expect(sessions.find((one) => one.id === ID)).toMatchObject({
+      status: "needs-you",
+      statusSince: T + 2,
+    });
+  });
+
   test(`reads at most ${MAX_CHILD_LOGS} subagents' logs past their first line`, async () => {
     const files = memoryFiles();
     plain(files, headerLine() + batch(...endedTurn(0, T)));

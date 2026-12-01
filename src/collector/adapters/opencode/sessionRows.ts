@@ -92,6 +92,15 @@ export const QUERY_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const MAX_SESSIONS = 200;
 
 /**
+ * The order of 1.x's sessions before they are cut to the newest 200: each
+ * with a question open first, however old its last write, as a session that
+ * waits writes nothing, then the newest. So 200 newer sessions never push
+ * out one that needs you. Going down, SQLite puts a null `m_asked_at` last.
+ * The field is named alone, as a compound question can sort by nothing else.
+ */
+const ASKING_FIRST = "m_asked_at DESC,";
+
+/**
  * Whether a part `q` of a user message is one OpenCode writes itself when it
  * compacts a session on its own: a compaction it made on its own, or the text
  * it adds to go on after one (`packages/opencode/src/session/compaction.ts`).
@@ -460,7 +469,7 @@ export function v1SessionsQuery(tools: V1Tools, extras: V1Extras = {}): string {
     "SELECT",
     ...v1Fields(tools, extras),
     ...v1Tables(extras),
-    `ORDER BY s.time_updated DESC LIMIT ${MAX_SESSIONS}`,
+    `ORDER BY ${ASKING_FIRST} s.time_updated DESC LIMIT ${MAX_SESSIONS}`,
   ].join(" ");
 }
 
@@ -555,7 +564,8 @@ const BOTH_FIELDS = [
 
 /**
  * The sessions of a database with both 1.x's tables and `session_v2`, as one
- * list: the newest 200 of the two together. A session in `session_v2` is left
+ * list: the newest 200 of the two together, those with a question open first
+ * (`ASKING_FIRST`). A session in `session_v2` is left
  * out of `session`, whatever its row there says, so a row of `session_v2` wins
  * for an id in both, and a session OpenCode 2 archived stays out. The check
  * goes through `session_v2`'s primary key, once for each session of 1.x
@@ -575,14 +585,14 @@ export const BOTH_SESSIONS_QUERY = [
   `${V1_FIELDS.join(" ")}, ${NO_TURN_FIELDS}`,
   ...V1_TABLES,
   "AND NOT EXISTS (SELECT 1 FROM session_v2 w WHERE w.id = s.id)",
-  `ORDER BY s.time_updated DESC LIMIT ${MAX_SESSIONS})`,
+  `ORDER BY ${ASKING_FIRST} s.time_updated DESC LIMIT ${MAX_SESSIONS})`,
   `UNION ALL SELECT ${BOTH_FIELDS} FROM (SELECT`,
   ...V2_SESSION_FIELDS,
   `${V1_ONLY_FIELDS.map((name) => `NULL AS ${name}`).join(", ")},`,
   ...V2_TURN_FIELDS,
   ...V2_TABLE,
   ")",
-  `ORDER BY time_updated DESC LIMIT ${MAX_SESSIONS}`,
+  `ORDER BY ${ASKING_FIRST} time_updated DESC LIMIT ${MAX_SESSIONS}`,
 ].join(" ");
 
 /** The question of the sessions for a layout the probe found, which names no table the layout lacks. */

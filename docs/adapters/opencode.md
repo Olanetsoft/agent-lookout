@@ -124,7 +124,7 @@ LEFT JOIN message r ON r.id = (SELECT y.id FROM message y WHERE y.session_id = s
   AND <counted step> ORDER BY y.time_created DESC, y.id DESC LIMIT 1)
 WHERE s.parent_id IS NULL AND s.time_archived IS NULL
   AND s.time_updated >= CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 172800000
-ORDER BY s.time_updated DESC LIMIT 200
+ORDER BY m_asked_at DESC, s.time_updated DESC LIMIT 200
 ```
 
 where `<asking part>`, whether a part is a call that asks the person, begun and perhaps over, as [Needs you](#needs-you) says, is:
@@ -184,7 +184,7 @@ Each `data` is read only once `json_valid` says it is JSON. A message whose `dat
 
 - Root sessions only: OpenCode's subagents run in sessions of their own, with `parent_id` set.
 - Not archived.
-- Their own row written in the last 48 hours, by SQLite's clock, the newest 200, of `session` and `session_v2` together.
+- Their own row written in the last 48 hours, by SQLite's clock, the newest 200, of `session` and `session_v2` together. A session that asks you a question comes first, as SQLite puts a null `m_asked_at` last, so it is never cut by the 200, however many are written after it.
 - Each once. A session in `session_v2` is read from there alone, whatever its row in `session` says.
 - Then each for 24 hours after the newest of its row's `time_updated`, its newest message's and that message's parts', or for a row of `session_v2` its `time_updated`, `time_suspended` and `time_idle`. A time ahead of the clock counts as it is, so a clock set back hides no session.
 
@@ -267,11 +267,11 @@ SELECT <the 28 fields> FROM (SELECT <the fields of SESSIONS_QUERY>, NULL AS slug
     NULL AS time_suspended, NULL AS time_idle, NULL AS idle_outcome
   <the tables and conditions of SESSIONS_QUERY>
   AND NOT EXISTS (SELECT 1 FROM session_v2 w WHERE w.id = s.id)
-  ORDER BY s.time_updated DESC LIMIT 200)
+  ORDER BY m_asked_at DESC, s.time_updated DESC LIMIT 200)
 UNION ALL SELECT <the 28 fields> FROM (SELECT <the five fields above>, NULL AS m_id,
     <each other field of a message, NULL>, <the five fields above that follow them>
   FROM session_v2 v WHERE <the conditions above> ORDER BY v.time_updated DESC LIMIT 200)
-ORDER BY time_updated DESC LIMIT 200
+ORDER BY m_asked_at DESC, time_updated DESC LIMIT 200
 ```
 
 Every column read, with its line in `packages/core/src/session/sql.ts`:

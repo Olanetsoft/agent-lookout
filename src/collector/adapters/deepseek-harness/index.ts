@@ -264,13 +264,14 @@ interface Family {
  * subagent's are shown, and their logs, and those of their subagents, the
  * 200 newest, are read on (`logReader.ts`), one at a time, as bytes
  * (`lines.ts`), undoing Zstandard with `node:zlib` one frame at a time
- * (`zstdFrames.ts`). While a session's status depends on it, it asks `ps`
- * when each program that could write a session started (`processes.ts`), at
- * most every 10 seconds, and sooner, though not within 2 seconds of the last
- * ask, when a session is written after `ps` showed no `node` or DeepSeek
- * Harness program, or up to 2 seconds before. Nothing else is opened: not
- * `session.lock`, which is never looked up, not DeepSeek Harness's settings
- * or keys.
+ * (`zstdFrames.ts`). A session that needed you at the last poll, and its
+ * subagents, come first in both. While a session's status depends on it, it
+ * asks `ps` when each program that could write a session started
+ * (`processes.ts`), at most every 10 seconds, and sooner, though not within 2
+ * seconds of the last ask, when a session is written after `ps` showed no
+ * `node` or DeepSeek Harness program, or up to 2 seconds before. Nothing else
+ * is opened: not `session.lock`, which is never looked up, not DeepSeek
+ * Harness's settings or keys.
  *
  * A session's status is `deepseekHarnessStatusOf`'s. A Node.js that cannot
  * read Zstandard, as before 22.15, shows only uncompressed logs, and says so.
@@ -421,9 +422,11 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
         children: [],
       });
     }
-    // Newest first by its own log's last write, the newer log's for one of a newer format, so both kinds
-    // compete for the 200 shown. The sort is stable, so the logs keep their order.
-    candidates.sort((a, b) => b.ownWrittenAt - a.ownWrittenAt);
+    // One that needed you at the last poll first, as a session that waits writes nothing, so newer ones
+    // cannot push it out. Then newest first by its own log's last write, the newer log's for one of a
+    // newer format, so both kinds compete for the 200 shown. The sort is stable, so the logs keep their order.
+    const needed = (family: Family) => (waits.has(sessionIdOf(family.folderName)) ? 1 : 0);
+    candidates.sort((a, b) => needed(b) - needed(a) || b.ownWrittenAt - a.ownWrittenAt);
     for (const family of candidates) add(family);
 
     const children = new Map<string, DeepseekHarnessHeader>();
@@ -447,16 +450,21 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
       familyOf(header)?.children.push({ ref, header, log: null });
     }
 
-    // One log at a time: each session's own, then the newest of its subagents'.
+    // One log at a time: each session's own, then the newest of its subagents', those of one that
+    // needed you at the last poll first, as a subagent's wait is what can hold it there.
     for (const family of families) {
       if (family.ref !== null) family.log = await reader.readOn(family.ref, true);
     }
     const toRead = families
-      .flatMap((family) => family.children)
+      .flatMap((family) => family.children.map((child) => ({ child, needed: needed(family) })))
       .sort(
-        (a, b) => b.ref.info.mtimeMs - a.ref.info.mtimeMs || a.ref.path.localeCompare(b.ref.path),
+        (a, b) =>
+          b.needed - a.needed ||
+          b.child.ref.info.mtimeMs - a.child.ref.info.mtimeMs ||
+          a.child.ref.path.localeCompare(b.child.ref.path),
       )
-      .slice(0, MAX_CHILD_LOGS);
+      .slice(0, MAX_CHILD_LOGS)
+      .map(({ child }) => child);
     for (const child of toRead) child.log = await reader.readOn(child.ref, false);
     return families;
   }
