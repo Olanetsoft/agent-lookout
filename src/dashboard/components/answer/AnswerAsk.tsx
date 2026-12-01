@@ -51,12 +51,13 @@ function Literal({
 
 /**
  * What the request asks: the whole command and the inputs that go with it,
- * then the agent's description of it, or the tool and each of its inputs.
+ * then the agent's description of it, or the tool and each of its inputs. A
+ * word too long for the line, as an MCP tool's name can be, breaks anywhere.
  */
 function Asked({ ask, again }: { ask: PermissionAsk; again: boolean }) {
   return (
     <>
-      <p data-part='ask-heading' className='text-body font-medium text-ink'>
+      <p data-part='ask-heading' className='text-body font-medium text-ink wrap-anywhere'>
         {askHeading(ask, again)}
       </p>
       {ask.command !== undefined && (
@@ -79,12 +80,12 @@ function Asked({ ask, again }: { ask: PermissionAsk; again: boolean }) {
         </dl>
       )}
       {ask.description !== undefined && (
-        <p data-part='description' className='mt-1.5 text-body text-ink-secondary'>
+        <p data-part='description' className='mt-1.5 text-body text-ink-secondary wrap-anywhere'>
           {ask.description}
         </p>
       )}
       {!ask.allow && ask.denyOnly !== undefined && (
-        <p data-part='deny-only' className='mt-1.5 text-body text-ink-secondary'>
+        <p data-part='deny-only' className='mt-1.5 text-body text-ink-secondary wrap-anywhere'>
           {denyOnlyWords(ask.denyOnly)}
         </p>
       )}
