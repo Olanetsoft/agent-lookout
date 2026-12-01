@@ -993,8 +993,8 @@ function opening(end: string): string {
 /**
  * Where one reading of a line found that parts of it end, by the kind of
  * part and where its text begins: just past the end, or -1 when it does not
- * end before `limit`. Each part is read once, so a line of `((`, `$[` or
- * `$(` many times over is read in a time that grows with its length alone.
+ * end before `limit`. Each part is read once, so a line of `((` or `$[`
+ * many times over is read in a time that grows with its length alone.
  */
 type PartEnds = Map<string, { to: number; limit: number }>;
 
@@ -1367,7 +1367,7 @@ export function shellCommandWords(command: string): string[][] {
   return readAsTheShell(command, 0);
 }
 
-/** The length from which a word is left out of `wordsKey`, and compared on its own. */
+/** The length past which a word is left out of `wordsKey`, and compared on its own. */
 const LONG_WORD = 64;
 
 /**
@@ -1414,8 +1414,10 @@ interface Reading {
   runLines: string[];
   /**
    * Whether zsh may read the line otherwise than bash: it holds a `${ }`,
-   * arithmetic or an array's subscript, or bash ends a `$( )` or backticks
-   * where this reading would not, or inside a comment or a here-document's lines.
+   * arithmetic, an array's subscript or a `$$` before `{`, `(` or `[`; bash
+   * ends a `$( )` or backticks where this reading would not, or inside a
+   * comment or a here-document's lines; or bash joins the line of a comment
+   * to the next.
    */
   zshMayDiffer: boolean;
 }
@@ -1497,10 +1499,12 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /**
    * Opens a `$( )`, `$[ ]`, `<( )` or backticks at `at`, whose text begins
-   * at `from`. Backticks end at the next backtick not escaped, as both
-   * shells end them, and in the bash reading a `$( )` or `<( )` ends at the
-   * `)` where bash ends it by counting its parentheses (`pastPart`), outside
-   * double quotes with its comments, whatever is read inside. A comment in
+   * at `from`. A `$[ ]` ends at `endsAt`, its `]`. Backticks end at the next
+   * backtick not escaped, as both shells end them, and in the bash reading a
+   * `$( )` or `<( )` ends at the `)` where bash ends it by counting its
+   * parentheses (`pastPart`), outside double quotes with its comments,
+   * whatever is read inside. Each ends at the latest where the frame it is
+   * in does, or at the `]` of the array's subscript it is in. A comment in
    * it goes on to the next line after a backslash where bash takes out the
    * two: after any in a `$( )` or `<( )` outside double quotes, which bash
    * reads with their comments, and after one not escaped in backticks, as
@@ -1626,10 +1630,11 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /**
    * Ends the frames that end at the innermost one's `limit`, where it was
-   * reached or passed, and goes on just past the `)` there, or at the `]`
-   * of an array's subscript where that is the limit. Where the reading
-   * itself would not end the `$( )` there, zsh may read the line otherwise,
-   * and it is read as zsh reads it too.
+   * reached or passed, and goes on just past the `)`, the backtick or the
+   * `]` that ends one there, or at the `]` of an array's subscript where
+   * that is the limit. Where the reading itself would not end the frame
+   * there, zsh may read the line otherwise, and it is read as zsh reads it
+   * too.
    */
   const closeAtLimit = () => {
     const { limit } = frame;
