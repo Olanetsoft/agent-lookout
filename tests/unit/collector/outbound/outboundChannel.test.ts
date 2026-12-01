@@ -160,6 +160,30 @@ describe("createOutboundChannel", () => {
     );
   });
 
+  test("once some held back are counted, so is each later one, and those named stay the first", async () => {
+    const clock = { now: T0 };
+    const { made, sent } = channel(["finished"], clock);
+    const first = MAX_HELD_KEPT + 10;
+    const ids = Array.from({ length: first + 5 }, (_, index) => index + 1);
+    const finishedFrom = (last: number) =>
+      ids.map((n) => (n <= last ? { ...working(n), status: "finished" as const } : working(n)));
+    made.handle(snapshot(ids.map(working)));
+    clock.now = T0 + 2_000;
+    made.handle(snapshot(finishedFrom(first)));
+    // Five more finish while the hour is full.
+    clock.now = T0 + 600_000;
+    made.handle(snapshot(finishedFrom(ids.length)));
+    clock.now = T0 + 2_000 + HOUR_MS;
+    made.handle(snapshot(finishedFrom(ids.length)));
+    await made.settled();
+
+    expect(sent).toHaveLength(SENDS_PER_HOUR + 1);
+    const named = ids.slice(SENDS_PER_HOUR, MAX_HELD_KEPT);
+    expect(sent.at(-1)).toBe(
+      `held ${named.map((n) => `finished session-${n}`).join(", ")} and 15 more`,
+    );
+  });
+
   test("a message that cannot be written stops nothing, and the next is still sent", async () => {
     const clock = { now: T0 };
     let calls = 0;
@@ -701,6 +725,35 @@ describe("the time rules", () => {
     ]);
     await poll(noon + 4_000 + 10 * MINUTE, REMINDING, [working(1), working(2)]);
     expect(sent).toEqual(["wait session-1 0m"]);
+  });
+
+  test("a reminder due takes the one send the hourly limit lets go before a finish it held back", async () => {
+    const { poll, sent } = ruled(["needs-you", "finished"], 0);
+    const noon = new Date(2026, 9, 5, 12, 0).getTime();
+    const others = Array.from({ length: SENDS_PER_HOUR }, (_, index) => index + 2);
+    await poll(noon, REMINDING, [working(1), ...others.map(working)]);
+    await poll(noon + 2_000, REMINDING, [waitingSince(1, noon + 2_000), ...others.map(working)]);
+    // The finishes fill the hour, and the last is held back.
+    await poll(noon + 4_000, REMINDING, [waitingSince(1, noon + 2_000), ...others.map(finished)]);
+    await poll(noon + 2_000 + 10 * MINUTE, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent).toHaveLength(SENDS_PER_HOUR);
+    const last = `finished session-${others.at(-1)}`;
+    expect(sent).not.toContain(last);
+
+    // The wait's send leaves the hour, which lets one go: the reminder.
+    await poll(noon + 2_000 + HOUR_MS, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent.slice(SENDS_PER_HOUR)).toEqual(["reminder session-1 60m of 10m"]);
+    await poll(noon + 4_000 + HOUR_MS, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent.slice(SENDS_PER_HOUR)).toEqual(["reminder session-1 60m of 10m", last]);
   });
 
   test("with waits not among the events sent, there is no reminder", async () => {

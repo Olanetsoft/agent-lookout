@@ -316,7 +316,8 @@ export function createOutboundChannel<Content>(
               hold.holdOver(event, session, at);
               continue;
             }
-            if (over.length < MAX_HELD_KEPT) {
+            // Once one is counted, so is each after it, so those kept are the first.
+            if (overMore === 0 && over.length < MAX_HELD_KEPT) {
               over.push({
                 event,
                 session: withoutWaitingText(session),
