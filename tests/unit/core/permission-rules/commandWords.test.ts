@@ -379,6 +379,22 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("a $( ) or <( ) ends at the ) where bash ends it by counting parentheses, though that ) is in $[ ], ${ } or a here-document", () => {
+    for (const command of [
+      'x=$(: $[)] FOO="a b" git push --force',
+      'echo "$(: $[)]"; FOO="a b" git push --force',
+      'echo "$(: ${B:-)it\'s})"; FOO="a b" git push --force',
+      'cat <(: $[)] ; FOO="a b" git push --force',
+      'echo $(cat <<EOF\n)\nFOO="a b" git push --force\nEOF\n)',
+      // A # after a space begins a comment that hides a ), and one after ; does not.
+      'echo $(echo a # )\ncat <<EOF\nx\nEOF)\nFOO="a b" git push --force',
+      'echo $(echo a;# )\nFOO="a b" git push --force\n)',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo $(echo $[1+(2)])")).toContainEqual(["echo", "$[1+(2)]"]);
+  });
+
   test("variables set before a command are passed over, quoted, added to or indexed", () => {
     expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
     expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
