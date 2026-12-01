@@ -435,6 +435,15 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("a (( inside a word begins no arithmetic", () => {
+    // zsh runs this one, and bash does not.
+    expect(shellCommandWords('a[((& FOO="a b" git push --force  #\'))')).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+  });
+
   test("a here-document still begins inside $( ) in arithmetic, after the arithmetic, and in (( or $(( with no )) to end it, which are subshells", () => {
     for (const command of [
       "echo $(($(cat <<EOF\ngit push\nEOF\n) + 1))",

@@ -1779,11 +1779,13 @@ function readAs(command: string, shell: Shell): Reading {
       endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
       at += 1;
     } else if (char === "(") {
+      const wordStarts = frame.word === undefined;
       endCommand(true);
       frame.open += 1;
       at += 1;
-      // `((` is arithmetic when bash finds its `))`, and two subshells when it does not.
-      const end = next === "(" ? arithmeticEnd(at + 1) : -1;
+      // `((` that begins a word is arithmetic when bash finds its `))`, and two subshells when it
+      // does not. Inside a word it begins none.
+      const end = next === "(" && wordStarts ? arithmeticEnd(at + 1) : -1;
       if (end !== -1) {
         frame.open += 1;
         frame.arithmeticTo = Math.max(frame.arithmeticTo, end);
