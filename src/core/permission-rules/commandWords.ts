@@ -456,15 +456,20 @@ const SEND_EMAIL = "send-email";
  * start of it that no other option shares, so `+SENDM=./x` is
  * `--sendmail-cmd`. A shorter start is another option, as `--to` and `--cc`
  * are, which name addresses, or one git passes on to `git format-patch`,
- * which refuses it. `h` alone asks for help, but with a value, as in
- * `--h=./x`, it is `--header-cmd`, so that one counts from `h`.
+ * which refuses it.
  */
 const SEND_EMAIL_COMMANDS: ReadonlyMap<string, string> = new Map([
   ["cc-cmd", "cc-cm"],
-  ["header-cmd", "h"],
+  ["header-cmd", "he"],
   ["sendmail-cmd", "sendm"],
   ["to-cmd", "to-cm"],
 ]);
+
+/**
+ * git send-email's `-h`, which asks for help, and which git passes on with a
+ * value, as in `--h=./x`, to be read as a start of `--header-cmd`.
+ */
+const SEND_EMAIL_HELP = "h";
 
 /**
  * git send-email's mail server, which it runs as its mail program when it is
@@ -482,12 +487,12 @@ const SEND_EMAIL_START = /^(?:-+|\+)/;
 
 /**
  * Whether the word at `index` is one of git send-email's options that run a
- * command (`SEND_EMAIL_COMMANDS`), or its server named by a program's path
- * (`SEND_EMAIL_SERVER`), after `=` or as the next word. git takes
- * `--identity`, its value and `--no-identity` out of the words before it
- * pairs an option with the word after it, so when that word is an option,
- * any later word that is a program's path counts, which refuses more than it
- * must.
+ * command (`SEND_EMAIL_COMMANDS`), its `-h` with a value (`SEND_EMAIL_HELP`),
+ * or its server named by a program's path (`SEND_EMAIL_SERVER`), after `=`
+ * or as the next word. git takes `--identity`, its value and `--no-identity`
+ * out of the words before it pairs an option with the word after it, so when
+ * that word is an option, any later word that is a program's path counts,
+ * which refuses more than it must.
  */
 function sendEmailRunsAt(words: readonly string[], index: number): boolean {
   const word = words[index] ?? "";
@@ -497,6 +502,7 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
   for (const [option, shortest] of SEND_EMAIL_COMMANDS) {
     if (name.startsWith(shortest) && option.startsWith(name)) return true;
   }
+  if (name === SEND_EMAIL_HELP) return value.length > 0;
   if (name !== SEND_EMAIL_SERVER) return false;
   if (value.length > 0) return PROGRAM_PATH.test(value.join("="));
   const next = words[index + 1];

@@ -904,6 +904,9 @@ describe("git send-email's options that run a command", () => {
     ["git send-email --from=me@example.com --subject=x --in-reply-to=id@example.com 0001.patch"],
     ["git send-email --sender=me@example.com --to-cover --cc-cover 0001.patch"],
     ["git send-email --no-header-cmd --no-to --no-cc 0001.patch"],
+    // Help, which runs nothing, though a start of --header-cmd.
+    ["git send-email -h"],
+    ["git send-email --h 0001.patch"],
     ["git send-email --no-thread --confirm=always --batch-size 10 --relogin-delay 5 0001.patch"],
     ["git send-email -v2 --to=a@example.com origin/main.."],
     [
