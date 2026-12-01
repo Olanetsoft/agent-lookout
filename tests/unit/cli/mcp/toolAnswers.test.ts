@@ -504,6 +504,23 @@ describe("sessions_needing_you", () => {
       summary:
         "Agent Lookout is still looking for agents on this computer, so it is not known yet whether any session needs you.",
     });
+    // Only another machine is still being reached, so it is named, as the hero names it.
+    expect(
+      sessionsNeedingYou(
+        {
+          sources: [
+            { ...CLAUDE_CODE, state: "unavailable" },
+            { id: "remote:gpu", label: "gpu", state: "searching" },
+          ],
+          sessions: [],
+        },
+        NOW,
+      ),
+    ).toMatchObject({
+      counted: false,
+      summary:
+        "Agent Lookout is still connecting to gpu over SSH, so it is not known yet whether any session needs you.",
+    });
     expect(
       sessionsNeedingYou({ sources: [{ ...CLAUDE_CODE, state: "error" }], sessions: [] }, NOW),
     ).toMatchObject({

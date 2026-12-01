@@ -76,6 +76,15 @@ export function unseenNote(unseen: {
 }
 
 /**
+ * "Agent Lookout is still connecting to gpu over SSH", in the hero's words:
+ * said before anything is counted while only other machines are still being
+ * reached, so nothing says that agents on this computer are still looked for.
+ */
+export function stillConnecting(connecting: readonly Machine[]): string {
+  return `Agent Lookout is still connecting to ${inWords(connecting)} over SSH`;
+}
+
+/**
  * "Nothing needs you", once every other machine is read. While one is not,
  * nothing is known of its sessions, so it says "Nothing on this computer
  * needs you", with each other machine that is read named too: "Nothing on

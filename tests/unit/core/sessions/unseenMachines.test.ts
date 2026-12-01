@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { SourceHealth } from "@core/sessions/session";
 import {
   nothingNeedsYou,
+  stillConnecting,
   unseenMachines,
   unseenNote,
   unseenSentence,
@@ -77,4 +78,13 @@ test("nothing needs you is said of the computers that are read, and of all only 
       machine("devbox", "error"),
     ]),
   ).toBe("Nothing on this computer, gpu or lab needs you");
+});
+
+test("before anything is counted, the machines still connecting are named in the hero's words", () => {
+  expect(stillConnecting([machine("gpu", "searching")])).toBe(
+    "Agent Lookout is still connecting to gpu over SSH",
+  );
+  expect(stillConnecting([machine("gpu", "searching"), machine("lab", "searching")])).toBe(
+    "Agent Lookout is still connecting to gpu and lab over SSH",
+  );
 });

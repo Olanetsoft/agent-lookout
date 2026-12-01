@@ -205,6 +205,56 @@ describe("another machine that is not read", () => {
       "Nothing on this computer needs you · 1 working · 0 idle · lab not connected\n",
     );
   });
+
+  test("before anything is counted, one still connecting is named as the hero names it", () => {
+    const missing = { id: "claude-code", label: "Claude Code", state: "unavailable" } as const;
+    const connecting = report([], [missing, machine("gpu", "searching")]);
+    expect(connecting.counted).toBe(false);
+    expect(statusText(connecting)).toBe("Agent Lookout is still connecting to gpu over SSH\n");
+    expect(statusCount(connecting)).toBe("–\n");
+    expect(JSON.parse(statusJson(connecting))).toMatchObject({
+      counted: false,
+      notConnected: [],
+      connecting: ["gpu"],
+    });
+
+    expect(
+      countsLine(
+        report(
+          [],
+          [
+            missing,
+            machine("gpu", "searching"),
+            machine("lab", "searching"),
+            machine("devbox", "unavailable"),
+          ],
+        ),
+      ),
+    ).toBe("Agent Lookout is still connecting to gpu and lab over SSH");
+
+    // While an agent on this computer is still looked for, that is what is said.
+    const lookingHere = { ...missing, state: "searching" } as const;
+    expect(countsLine(report([], [lookingHere, machine("gpu", "searching")]))).toBe(
+      "Agent Lookout is still looking for agents on this computer",
+    );
+  });
+
+  test("before anything is counted, one switched off is listed in the JSON, not in the text", () => {
+    const off = report(
+      [],
+      [
+        { id: "claude-code", label: "Claude Code", state: "unavailable" },
+        machine("devbox", "unavailable"),
+      ],
+    );
+    expect(off.counted).toBe(false);
+    expect(statusText(off)).toBe("No agent tool could be read, so nothing could be counted\n");
+    expect(JSON.parse(statusJson(off))).toMatchObject({
+      counted: false,
+      notConnected: ["devbox"],
+      connecting: [],
+    });
+  });
 });
 
 describe("the waiting sessions", () => {

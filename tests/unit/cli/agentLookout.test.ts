@@ -176,6 +176,36 @@ describe("the exit code", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ counted: false });
   });
 
+  test("is 2 while only another machine is named and it is not read yet", async () => {
+    const missing = { id: "claude-code", label: "Claude Code", state: "unavailable" } as const;
+    const at = (snapshot: ReportedSnapshot) => ({
+      "http://127.0.0.1:4777": { kind: "answered", snapshot } as const,
+    });
+
+    const connecting = at({
+      sources: [missing, { id: "remote:gpu", label: "gpu", state: "searching" }],
+      sessions: [],
+    });
+    expect(await command(["status"], connecting)).toMatchObject({
+      code: 2,
+      stdout: "Agent Lookout is still connecting to gpu over SSH\n",
+    });
+
+    // Switched off, it is no fault, but nothing at all was counted.
+    const off = at({
+      sources: [missing, { id: "remote:devbox", label: "devbox", state: "unavailable" }],
+      sessions: [],
+    });
+    expect(await command(["status"], off)).toMatchObject({
+      code: 2,
+      stdout: "No agent tool could be read, so nothing could be counted\n",
+    });
+    expect(JSON.parse((await command(["status", "--json"], off)).stdout)).toMatchObject({
+      counted: false,
+      notConnected: ["devbox"],
+    });
+  });
+
   test("is 0 for --version, which prints the version from package.json and asks nothing", async () => {
     const version = readAppVersion();
     expect(version).toMatch(/^\d+\.\d+\.\d+/);

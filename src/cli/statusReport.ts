@@ -18,7 +18,12 @@ import {
   type SourceHealth,
   type WaitingReason,
 } from "../core/sessions/session.ts";
-import { nothingNeedsYou, unseenMachines, unseenNote } from "../core/sessions/unseenMachines.ts";
+import {
+  nothingNeedsYou,
+  stillConnecting,
+  unseenMachines,
+  unseenNote,
+} from "../core/sessions/unseenMachines.ts";
 import { sessionTitle, waitingLabel } from "../core/notices/waiting.ts";
 import { REORDERING_MARKS } from "../core/text.ts";
 import { needsYou } from "../core/waits/answeredWaits.ts";
@@ -87,6 +92,11 @@ export interface StatusReport {
   counted: boolean;
   /** Whether an agent is still being looked for, so a count is still to come. */
   searching: boolean;
+  /**
+   * Whether an agent on this computer is still being looked for. While none
+   * is, a count still to come waits only for other machines still connecting.
+   */
+  searchingHere: boolean;
   needsYou: number;
   working: number;
   idle: number;
@@ -141,6 +151,9 @@ export function statusReport(snapshot: ReportedSnapshot, now: number): StatusRep
     counted:
       snapshot.sessions.length > 0 || snapshot.sources.some((source) => source.state === "ok"),
     searching: snapshot.sources.some((source) => source.state === "searching"),
+    searchingHere: snapshot.sources.some(
+      (source) => source.state === "searching" && !isRemoteSource(source.id),
+    ),
     needsYou: 0,
     working: 0,
     idle: 0,
@@ -258,6 +271,23 @@ function plural(count: number, one: string, many: string): string {
 }
 
 /**
+ * Before anything is counted, what the count still waits for, as the hero
+ * says it: "Agent Lookout is still connecting to gpu over SSH" while only
+ * other machines are still being reached, and otherwise "Agent Lookout is
+ * still looking for agents on this computer". Null when nothing is still
+ * looked for.
+ */
+export function stillToCome(
+  report: Pick<StatusReport, "searching" | "searchingHere" | "machines">,
+): string | null {
+  if (!report.searching) return null;
+  const { connecting } = unseenMachines(report.machines);
+  return !report.searchingHere && connecting.length > 0
+    ? stillConnecting(connecting)
+    : "Agent Lookout is still looking for agents on this computer";
+}
+
+/**
  * The first line: "2 need you · 3 working · 2 idle", with stale only when
  * there are any. While another machine is not read, its sessions are not
  * known, so it is named at the end by `unseenNote`: "devbox not connected",
@@ -268,9 +298,7 @@ function plural(count: number, one: string, many: string): string {
  */
 export function countsLine(report: StatusReport): string {
   if (!report.counted) {
-    return report.searching
-      ? "Agent Lookout is still looking for agents on this computer"
-      : "No agent tool could be read, so nothing could be counted";
+    return stillToCome(report) ?? "No agent tool could be read, so nothing could be counted";
   }
   const parts = [
     report.needsYou === 0

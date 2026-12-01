@@ -41,10 +41,11 @@ import { needsYou } from "../../core/waits/answeredWaits.ts";
 import {
   machineOf,
   statusReport,
+  stillToCome,
   terminalText,
-  type Machine,
   type ReportedSession,
   type ReportedSnapshot,
+  type StatusReport,
 } from "../statusReport.ts";
 
 /**
@@ -348,19 +349,20 @@ function inWords(names: readonly string[]): string {
  * naming `unread`, so a count of nothing is not read as nothing waiting. So
  * does one made while another machine is not connected, or still connecting,
  * in the dashboard's words, and with nothing waiting it says so of the
- * computers that are read.
+ * computers that are read. Before anything is counted, it says what the
+ * count still waits for, as `agent-lookout status` does.
  */
 export function waitSummary(
   waiting: readonly WaitingSession[],
-  counted: boolean,
-  searching: boolean,
+  report: Pick<StatusReport, "counted" | "searching" | "searchingHere" | "machines">,
   unread: readonly string[],
-  machines: readonly Machine[] = [],
 ): string {
-  if (!counted) {
-    return searching
-      ? "Agent Lookout is still looking for agents on this computer, so it is not known yet whether any session needs you."
-      : "No agent tool could be read, so it is not known whether any session needs you.";
+  const { machines } = report;
+  if (!report.counted) {
+    const toCome = stillToCome(report);
+    return toCome === null
+      ? "No agent tool could be read, so it is not known whether any session needs you."
+      : `${toCome}, so it is not known yet whether any session needs you.`;
   }
   const each = waiting.map(
     (session) =>
@@ -412,7 +414,7 @@ export function sessionsNeedingYou(snapshot: ToolSnapshot, now: number): WaitLis
   return {
     readAt: new Date(now).toISOString(),
     counted: report.counted,
-    summary: waitSummary(sessions, report.counted, report.searching, unread, report.machines),
+    summary: waitSummary(sessions, report, unread),
     sessions,
     note: DATA_NOTE,
   };
