@@ -271,6 +271,19 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("in $[ ], the older form of arithmetic, << shifts, and the commands inside are read", () => {
+    for (const command of [
+      'echo $[1<<2]\nFOO="a b" git push --force',
+      'echo "$[1<<2]"\nFOO="a b" git push --force',
+      'x=$[ (1 << 2) + a[1] ]\nFOO="a b" git push --force',
+      'echo "${B:-$[1<<2]}"\nFOO="a b" git push --force',
+      'echo $[ $(FOO="a b" git push --force) + 1 ]',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo $[1<<2] x")).toContainEqual(["echo", "$[1<<2]", "x"]);
+  });
+
   test("arithmetic that zsh ends past a ) in ${ } or $( ), or a case pattern there, is read as arithmetic too", () => {
     for (const command of [
       'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force',
@@ -466,6 +479,7 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["git push --force:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
     ["git push --force:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
     ["git push --force:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
+    ["git push --force:*", 'echo $[1<<2]\nFOO="a b" git push --force'],
     // After arithmetic that zsh ends past a ) in ${ }, and a quote zsh takes as a plain character there.
     ["git push --force:*", 'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force'],
     ["git push --force:*", 'x=1; (( y = 1 \' )); FOO="a b" git push --force'],
