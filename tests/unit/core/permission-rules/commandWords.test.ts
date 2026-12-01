@@ -289,6 +289,21 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
+    for (const command of [
+      'echo "${B:-it\'s}"; FOO="a b" git push --force',
+      'echo "${MSG:-don\'t know}"\nFOO="a b" git push --force',
+      'echo "${B:-don\'t}" && FOO="a b" git push --force && echo "won\'t"',
+      'echo "${B:-${C:-it\'s}}"; FOO="a b" git push --force',
+      'echo "${x:-\'}"; FOO="a b" git push --force; echo "\'}"',
+      'echo "${x:-$\'}"; FOO="a b" git push --force; echo "\'}"',
+      // bash runs this one, and zsh does not.
+      'echo "${B:-\'}"\'}"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("variables set before a command are passed over, quoted, added to or indexed", () => {
     expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
     expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
@@ -411,6 +426,12 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["git push --force:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
     ["git push --force:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
     ["git push --force:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
+    // After an apostrophe in ${ } inside double quotes, which zsh runs past.
+    ["git push --force:*", 'echo "${B:-it\'s}"; FOO="a b" git push --force'],
+    [
+      "git commit --no-verify:*",
+      'echo "Committing to ${BRANCH:-the branch you\'re on}" && git commit -m "fix(parser): x" --no-verify',
+    ],
   ])("%j holds back %j", (rule, command) => {
     expect(matches(rule, command)).toBe(true);
   });
