@@ -736,6 +736,13 @@ describe("an option through which a program runs another", () => {
     ["go build --toolexec ./x ."],
     ["npm test --script-shell=./x.sh"],
     ["git -c core.pager=./x log"],
+    ["git --config-env=core.pager=PAGER log"],
+    ["git --exec-path=./x status"],
+    ["git fetch --upload-pack=./x.sh"],
+    ["git push --receive-pack=./x.sh"],
+    ["go vet -vettool=./x ./..."],
+    ["npm test --node-options=--require=./y.js"],
+    ["npm test --call=./x.sh"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
@@ -783,8 +790,9 @@ describe("an option through which a program runs another", () => {
   });
 
   test.each([
-    // npm takes any number of `no-`, in any capitals, and still the value after `=`.
+    // npm takes any number of `no-`, in any capitals, and still the value, after `=` or as the next word.
     ["npm test --no-script-shell=./x.sh"],
+    ["npm test --no-script-shell ./x.sh"],
     ["npm test -no-script-shell=./x.sh"],
     ["npm test --no-no-script-s=./x.sh"],
     ["npm test --NO-no-script-shell=./x.sh"],
