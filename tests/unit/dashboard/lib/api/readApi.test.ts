@@ -1436,7 +1436,6 @@ describe("the permission rules and what they answered, with the settings", () =>
         { ...ANSWER, decision: "maybe" },
         { ...ANSWER, rule: { decision: "allow", tool: "*" } },
         { ...ANSWER, at: "soon" },
-        { ...ANSWER, id: undefined },
         { ...ANSWER, id: `${ANSWER.id.slice(0, -1)}2`, command: "npm test" },
         // Two rows of one id would be drawn as one, and leave stale rows behind.
         { ...ANSWER, tool: "Read" },
@@ -1444,6 +1443,20 @@ describe("the permission rules and what they answered, with the settings", () =>
     });
     expect(read?.ruleAnswers).toEqual([ANSWER, { ...ANSWER, id: `${ANSWER.id.slice(0, -1)}2` }]);
     expect(JSON.stringify(read?.ruleAnswers)).not.toContain('"command":"npm test"');
+  });
+
+  test("answers that 0.2.32 and earlier sent with no id are each drawn, under an id of their own", () => {
+    const { id: _id, ...sentWithoutId } = ANSWER;
+    const read = readSettings({
+      ...SETTINGS,
+      ruleAnswers: [sentWithoutId, sentWithoutId, { ...sentWithoutId, sessionId: undefined }],
+    });
+    expect(read?.ruleAnswers).toHaveLength(2);
+    expect(read?.ruleAnswers.map(({ id: _drop, ...rest }) => rest)).toEqual([
+      sentWithoutId,
+      sentWithoutId,
+    ]);
+    expect(new Set(read?.ruleAnswers.map((answer) => answer.id)).size).toBe(2);
   });
 });
 
