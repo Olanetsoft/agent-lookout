@@ -83,6 +83,8 @@ export interface RemoteAdapterOptions {
    * `AGENT_LOOKOUT_WAITING_TEXT=off` on this computer. Defaults to true.
    */
   waitingText?: boolean;
+  /** The most sessions taken from the machine. Defaults to `MAX_REMOTE_SESSIONS`. */
+  maxSessions?: number;
 }
 
 /** Resolves when the work is done, or after `ms`, whichever is first. */
@@ -106,6 +108,16 @@ function sentence(text: string): string {
 function inSeconds(at: number, now: number): string {
   const seconds = Math.max(1, Math.ceil((at - now) / 1000));
   return `in ${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+}
+
+/** A count as the card says it, with a comma in each thousand. */
+const counted = (count: number) => count.toLocaleString("en-US");
+
+/** What the card says of a list cut at the most taken, or nothing when it was not cut. */
+function cutNote({ sessions, leftOut }: RemoteSnapshot, machine: string): string {
+  if (leftOut === 0) return "";
+  const listed = counted(sessions.length + leftOut);
+  return ` Only the first ${counted(sessions.length)} of the ${listed} sessions on ${machine} are shown.`;
 }
 
 /** What went wrong, and what to do about it, as the card says it. */
@@ -328,7 +340,7 @@ export function createRemoteAdapter(options: RemoteAdapterOptions): Adapter {
         return result(
           "ok",
           {
-            detail: `Sessions are read from Agent Lookout ${reading.version} on ${remote.name}, through ssh to ${remote.target}. Jump, Stop, Allow and Deny act on this computer only.`,
+            detail: `Sessions are read from Agent Lookout ${reading.version} on ${remote.name}, through ssh to ${remote.target}. Jump, Stop, Allow and Deny act on this computer only.${cutNote(done.snapshot, remote.name)}`,
           },
           done.at,
           done.snapshot,
@@ -349,7 +361,10 @@ export function createRemoteAdapter(options: RemoteAdapterOptions): Adapter {
         if (reading.kind === "read") tunnel.connected(run);
         const snapshot =
           reading.kind === "read"
-            ? readRemoteSnapshot(reading.snapshot, remote.name, at, { waitingText })
+            ? readRemoteSnapshot(reading.snapshot, remote.name, at, {
+                waitingText,
+                maxSessions: options.maxSessions,
+              })
             : null;
         if (snapshot) agents = snapshot.agents;
         latest = { run, at, reading, snapshot };

@@ -758,7 +758,8 @@ export interface SourceHealth {
    * - Hermes Agent names each such profile, as `hermes-agent:<profile>/`.
    * - Crush names each such project, as `crush:<hash of its folder>/`.
    * - Another machine's source names each source there that did not answer,
-   *   as `remote:<name>:<source id>:`, and each part a source there that
+   *   or has a session past the most taken (`MAX_REMOTE_SESSIONS`), as
+   *   `remote:<name>:<source id>:`, and each part a source there that
    *   answered names in its own `notRead`, as `remote:<name>:<start there>`.
    */
   notRead?: string[];
@@ -818,8 +819,16 @@ export function readWays(source: Pick<SourceHealth, "basis" | "parts">): ReadWay
   };
 }
 
+/**
+ * The most sessions taken from another machine's answer: as many as the most
+ * of it read, 8 MiB, can hold at the fewest bytes this version writes a
+ * session in, 160 with the comma after it. So an answer this version gives is
+ * never cut, and the sources of what a cut leaves out are named not read.
+ */
+export const MAX_REMOTE_SESSIONS = 52_428;
+
 /** The most sessions read one way that are kept unread: as many as one machine lists. */
-const MAX_KEPT_UNREAD = 500;
+const MAX_KEPT_UNREAD = MAX_REMOTE_SESSIONS;
 
 /**
  * Of what was remembered of a source's sessions, by id, what an answer that

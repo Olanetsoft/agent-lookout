@@ -6,6 +6,7 @@ import {
   isRemoteSource,
   keptUnread,
   machineInId,
+  MAX_REMOTE_SESSIONS,
   nameOnMachine,
   readWays,
   remoteSourceId,
@@ -258,7 +259,13 @@ test("what an answer says nothing of stays as it was last seen: what it does not
   ]);
   expect(keptUnread({ notRead: [] }, remembered, listed)).toEqual([]);
   expect(keptUnread({}, remembered, listed)).toEqual([]);
-  // A machine that lists new sessions of a part it does not read cannot fill the memory.
-  const many = Array.from({ length: 700 }, (_, index) => [`next-agent:${index}`, index] as const);
-  expect(keptUnread({ notRead: ["next-agent:"] }, many, listed)).toEqual(many.slice(0, 500));
+  // A machine that lists new sessions of a part it does not read cannot fill the memory:
+  // no more are kept than a machine can list.
+  const many = Array.from(
+    { length: MAX_REMOTE_SESSIONS + 200 },
+    (_, index) => [`next-agent:${index}`, index] as const,
+  );
+  expect(keptUnread({ notRead: ["next-agent:"] }, many, listed)).toEqual(
+    many.slice(0, MAX_REMOTE_SESSIONS),
+  );
 });

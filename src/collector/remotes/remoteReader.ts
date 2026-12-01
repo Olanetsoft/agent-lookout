@@ -29,8 +29,8 @@ export const IDLE_MS = 3_000;
  */
 const LOST_MS = 60_000;
 
-/** More than any real answer holds. A larger one is not read. */
-const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
+/** More than any real answer holds. A larger one is not read. `MAX_REMOTE_SESSIONS` is as many as it holds. */
+export const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 
 /** The routes that are read, in order. */
 export const REMOTE_ROUTES = ["/api/health", "/api/sessions"] as const;

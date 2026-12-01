@@ -18,6 +18,7 @@ import {
   SURFACES,
   WAITING_REASONS,
   checkedOut,
+  MAX_REMOTE_SESSIONS,
   type AgentCapabilities,
   type Capability,
   type CapabilityCell,
@@ -32,8 +33,11 @@ import { tokenCountsOf } from "../../core/tokens/tokenCounts.ts";
 import { REFTABLE_BRANCH } from "../git/gitHead.ts";
 import { repositoryId } from "../git/repository.ts";
 
-/** The most sessions taken from one machine. Far more than one person runs. */
-export const MAX_REMOTE_SESSIONS = 500;
+/**
+ * The most sessions taken from one machine: as many as an answer that can be
+ * read holds (`MAX_REMOTE_SESSIONS` in `src/core/sessions/session.ts`).
+ */
+export { MAX_REMOTE_SESSIONS };
 
 /**
  * The most of the other machine's sources taken, and so the most agents whose
@@ -140,9 +144,10 @@ export interface RemoteSnapshot {
   parts: Record<string, string>;
   /**
    * What that machine's answer says nothing of, by the start of the ids those
-   * sessions have here: each of its sources that did not answer there, as
-   * `remote:<name>:<source id>:`, and each part a source there names as not
-   * read, such as `remote:<name>:hermes-agent:coder/`. So the first good poll
+   * sessions have here: each of its sources that did not answer there, or
+   * that has a session past the most taken, as `remote:<name>:<source id>:`,
+   * and each part a source there names as not read, such as
+   * `remote:<name>:hermes-agent:coder/`. So the first good poll
    * here after a restart leaves them out of its compare with the history, as
    * that machine itself would, and a later one ends none of them, whatever
    * their agent. When those parts would come to more than
@@ -151,6 +156,8 @@ export interface RemoteSnapshot {
   notRead: string[];
   /** What each agent there can report, for each source it found. */
   agents: AgentCapabilities[];
+  /** How many sessions the answer lists past the most taken, which are left out. */
+  leftOut: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -239,6 +246,19 @@ function readGit(value: unknown, machine: string): GitHead | undefined {
 }
 
 /**
+ * A session's id and source there, or null for one that cannot be told apart,
+ * or that the other machine itself read from yet another.
+ */
+function ownSession(value: unknown): { id: string; source: string } | null {
+  if (!isRecord(value)) return null;
+  const id = exact(value.id, MAX_ID_LENGTH);
+  const source = exact(value.source, MAX_WORD_LENGTH);
+  if (id === null || source === null) return null;
+  if (isRemoteSource(source) || value.machine !== undefined) return null;
+  return { id, source };
+}
+
+/**
  * One of the other machine's sessions, as one of this machine's: its id after
  * the machine's own source, `remote:devbox:claude-code:…`, its source the
  * machine's, its agent named in words as the other machine names it, and the
@@ -264,11 +284,9 @@ function readSession(
   now: number,
   keepWaitingText: boolean,
 ): Session | null {
-  if (!isRecord(value)) return null;
-  const id = exact(value.id, MAX_ID_LENGTH);
-  const source = exact(value.source, MAX_WORD_LENGTH);
-  if (id === null || source === null) return null;
-  if (isRemoteSource(source) || value.machine !== undefined) return null;
+  const own = ownSession(value);
+  if (own === null || !isRecord(value)) return null;
+  const { id, source } = own;
 
   const project = sessionName(typeof value.project === "string" ? value.project : "") ?? null;
   const name = sessionName(typeof value.name === "string" ? value.name : "");
@@ -389,16 +407,21 @@ export interface RemoteSnapshotOptions {
    * session there shows its reason alone, as one here does. Defaults to true.
    */
   waitingText?: boolean;
+  /** The most sessions taken. Defaults to `MAX_REMOTE_SESSIONS`. */
+  maxSessions?: number;
 }
 
 /**
  * The other machine's answer of `/api/sessions`, as this machine shows it, or
  * null when it is not one: no list of sessions, or no list of sources.
  *
- * Its sources are kept as their names and states, the first 30, and, for each
+ * Its sources are kept as their names and states, the first 40, and, for each
  * that is there, neither not found nor not set up, what its agent can report.
  * A source the other machine itself reads from yet another machine is left
- * out with that machine's sessions.
+ * out with that machine's sessions. Its sessions are taken in its order, at
+ * most `MAX_REMOTE_SESSIONS`, and each source it lists with a session past
+ * them is named whole in `notRead`, so the order moving there tells of none
+ * of them as ended.
  */
 export function readRemoteSnapshot(
   value: unknown,
@@ -415,8 +438,8 @@ export function readRemoteSnapshot(
   const agents: AgentCapabilities[] = [];
   /** Each source compared apart: as one part, and as its own parts when it names any. */
   const compared: { whole: [string, string]; own: [string, string][] }[] = [];
-  /** Each source that answered there with parts it did not read, or did not answer. */
-  const unread: { whole: string; own: string[] }[] = [];
+  /** Each source there, by its id, with what of it was not read: its parts, or all of it. */
+  const unread: { id: string; whole: string; own: string[] }[] = [];
   const here = remoteSourceId(machine);
   for (const item of value.sources) {
     if (sources.length >= MAX_REMOTE_SOURCES) break;
@@ -434,7 +457,7 @@ export function readRemoteSnapshot(
     // One that did not answer says nothing of its sessions, as a part not read does.
     const whole = `${here}:${id}:`;
     const own = answered ? notReadThere(item.notRead, id).map((start) => `${here}:${start}`) : [];
-    if (!answered || own.length > 0) unread.push({ whole, own: answered ? own : [whole] });
+    unread.push({ id, whole, own: answered ? own : [whole] });
     if (answered && typeof item.basis === "string" && KNOWN_WAYS.get(id)?.includes(item.basis)) {
       compared.push({
         whole: [`${here}:${id}:`, item.basis],
@@ -456,18 +479,33 @@ export function readRemoteSnapshot(
     }
   }
 
-  // The same for what was not read: each source whole, once they are more.
-  const many = unread.reduce((total, each) => total + each.own.length, 0) > MAX_REMOTE_PARTS;
-  const notRead = unread.flatMap(({ whole, own }) => (many ? [whole] : own));
-
+  const maxSessions = options.maxSessions ?? MAX_REMOTE_SESSIONS;
   const sessions: Session[] = [];
   const seen = new Set<string>();
+  /** The sources the answer lists that have a session past the most taken. */
+  const cutFrom = new Set<string>();
+  let leftOut = 0;
   for (const item of value.sessions) {
-    if (sessions.length >= MAX_REMOTE_SESSIONS) break;
+    if (sessions.length >= maxSessions) {
+      // Past the cut, only what tells one session from another is read.
+      const own = ownSession(item);
+      if (own === null || seen.has(`${here}:${own.id}`)) continue;
+      seen.add(`${here}:${own.id}`);
+      leftOut += 1;
+      if (named.has(own.source)) cutFrom.add(own.source);
+      continue;
+    }
     const session = readSession(item, machine, named, now, options.waitingText !== false);
     if (!session || seen.has(session.id)) continue;
     seen.add(session.id);
     sessions.push(session);
   }
-  return { sessions, sources, agents, parts, notRead };
+
+  // A source with a session the cut left out says nothing of that one, so it
+  // is not read, whole. The same for what was not read: each source whole,
+  // once they are more.
+  for (const each of unread) if (cutFrom.has(each.id)) each.own = [each.whole];
+  const many = unread.reduce((total, each) => total + each.own.length, 0) > MAX_REMOTE_PARTS;
+  const notRead = unread.flatMap(({ whole, own }) => (many && own.length > 0 ? [whole] : own));
+  return { sessions, sources, agents, parts, notRead, leftOut };
 }

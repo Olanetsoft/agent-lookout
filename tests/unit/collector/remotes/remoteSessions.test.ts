@@ -37,11 +37,19 @@ import {
   MAX_REMOTE_SOURCES,
   readRemoteSnapshot,
 } from "@collector/remotes/remoteSessions";
+import { MAX_ANSWER_BYTES } from "@collector/remotes/remoteReader";
 import { repositoryId } from "@collector/git/repository";
 import { readSource } from "@dashboard/lib/api/readApi";
-import type { RemoteSourceId, SourceHealth, SourceId, SourceState } from "@core/sessions/session";
+import type {
+  RemoteSourceId,
+  Session,
+  SessionsSnapshot,
+  SourceHealth,
+  SourceId,
+  SourceState,
+} from "@core/sessions/session";
 import { sessionChanges, EMPTY_CHANGE_MEMORY } from "@core/notices/sessionChanges";
-import { readWays } from "@core/sessions/session";
+import { readWays, SESSION_STATUSES, SURFACES } from "@core/sessions/session";
 import { DEFAULT_TIME_RULES } from "@core/time-rules/timeRules";
 import {
   CRUSH_PROJECTS_THERE,
@@ -286,11 +294,57 @@ describe("readRemoteSnapshot", () => {
     ]);
   });
 
-  test(`at most ${MAX_REMOTE_SESSIONS} sessions are taken`, () => {
+  test(`at most ${MAX_REMOTE_SESSIONS} sessions are taken, and the source of those left out is not read`, () => {
     const many = Array.from({ length: MAX_REMOTE_SESSIONS + 5 }, (_, index) =>
       workingThere({ id: `status-files:${index}.json` }),
     );
-    expect(read(snapshotThere(many)).sessions).toHaveLength(MAX_REMOTE_SESSIONS);
+    const snapshot = read(snapshotThere(many));
+    expect(snapshot.sessions).toHaveLength(MAX_REMOTE_SESSIONS);
+    expect(snapshot.leftOut).toBe(5);
+    expect(snapshot.notRead).toEqual(["remote:devbox:codex:", "remote:devbox:status-files:"]);
+  });
+
+  test("as many sessions are taken as the most of an answer read holds, at the fewest bytes this version writes one in", () => {
+    const shortest = <T extends string>(words: readonly T[]) =>
+      words.reduce((one, other) => (other.length < one.length ? other : one));
+    const source = shortest([...KNOWN_WAYS.keys()]) as SourceId;
+    const smallest = {
+      id: `${source}:a`,
+      source,
+      surface: shortest(SURFACES),
+      name: "a",
+      cwd: null,
+      project: null,
+      status: shortest(SESSION_STATUSES),
+      startedAt: null,
+      statusSince: null,
+      links: {},
+      stale: false,
+    } satisfies Session;
+    // With the comma after it.
+    const bytes = JSON.stringify(smallest).length + 1;
+    expect(MAX_REMOTE_SESSIONS).toBe(Math.floor(MAX_ANSWER_BYTES / bytes));
+  });
+
+  test("of the sessions past the most taken, each is counted once, and only a source the answer lists is named not read", () => {
+    const value = {
+      generatedAt: NOW,
+      sources: sourcesThere(),
+      sessions: [
+        waitingThere(),
+        workingThere(),
+        workingThere(),
+        workingThere({ id: "gemini-cli:a", source: "gemini-cli" }),
+        { ...workingThere({ id: "status-files:b.json" }), machine: "elsewhere" },
+        "not a session",
+      ],
+    };
+    const snapshot = readRemoteSnapshot(value, "devbox", NOW, { maxSessions: 1 });
+    expect(snapshot?.sessions.map((session) => session.id)).toEqual([
+      "remote:devbox:claude-code:00000000-0000-4000-8000-0000000000aa",
+    ]);
+    expect(snapshot?.leftOut).toBe(2);
+    expect(snapshot?.notRead).toEqual(["remote:devbox:codex:", "remote:devbox:status-files:"]);
   });
 
   test("an agent there that the other machine has no label for is named by its source", () => {
@@ -667,6 +721,57 @@ describe("readRemoteSnapshot", () => {
         "remote:devbox:crush:",
         "remote:devbox:codex:",
       ]);
+      // A source with sessions past the most taken counts as one more.
+      const cutAt = (maxSessions: number) =>
+        readRemoteSnapshot(
+          {
+            generatedAt: NOW,
+            sources: [
+              hermesThere(parts(MAX_REMOTE_PARTS, "hermes-agent")),
+              sourceThere("claude-code", "ok"),
+            ],
+            sessions: [waitingThere(), waitingThere({ id: "claude-code:b" })],
+          },
+          "devbox",
+          NOW,
+          { maxSessions },
+        )?.notRead;
+      expect(cutAt(2)).toHaveLength(MAX_REMOTE_PARTS);
+      expect(cutAt(1)).toEqual(["remote:devbox:hermes-agent:", "remote:devbox:claude-code:"]);
+    });
+
+    test("tells of no session past the most taken as ended as the order there moves, and of one that has gone once none is cut", () => {
+      const here = (sessions: Session[]): SessionsSnapshot => {
+        const snapshot = readRemoteSnapshot(snapshotThere(sessions), "devbox", NOW, {
+          maxSessions: 2,
+        });
+        if (snapshot === null) throw new Error("expected a snapshot");
+        const health: SourceHealth = {
+          id: "remote:devbox",
+          label: "devbox",
+          state: "ok",
+          basis: "api",
+          parts: snapshot.parts,
+          notRead: snapshot.notRead,
+          checkedAt: NOW,
+        };
+        return { generatedAt: NOW, sources: [health], sessions: snapshot.sessions };
+      };
+      const [a, b, c] = ["a", "b", "c"].map((id) =>
+        workingThere({ id: `status-files:${id}.json`, name: id, status: "idle" }),
+      ) as [Session, Session, Session];
+      let memory = EMPTY_CHANGE_MEMORY;
+      const toldOf = (sessions: Session[]) => {
+        const result = sessionChanges(memory, here(sessions));
+        memory = result.memory;
+        return result.changes.map(({ event, session }) => `${event} ${session.name}`);
+      };
+      expect(toldOf([a, b, c])).toEqual([]);
+      // c starts working there, and goes before b, which is left out.
+      expect(toldOf([{ ...c, status: "working" }, a, b])).toEqual([]);
+      expect(toldOf([a, b, c])).toEqual([]);
+      // c has gone, and nothing is cut.
+      expect(toldOf([a, b])).toEqual(["ended c"]);
     });
   });
 
