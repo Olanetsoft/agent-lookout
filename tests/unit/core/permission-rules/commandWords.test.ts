@@ -443,13 +443,15 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
-  test("a (( inside a word begins no arithmetic", () => {
-    // zsh runs this one, and bash does not.
-    expect(shellCommandWords('a[((& FOO="a b" git push --force  #\'))')).toContainEqual([
-      "git",
-      "push",
-      "--force",
-    ]);
+  test("a ( inside a word, which zsh reads as part of it, begins no arithmetic and no comment", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      'a[((& FOO="a b" git push --force  #\'))',
+      ': <<E(a #b) ; FOO="a b" git push --force',
+      '<<-E(($$\\\\\\\n] #; FOO="a b" git push --force\na[#))E) ',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
   });
 
   test("a here-document still begins inside $( ) in arithmetic, after the arithmetic, and in (( or $(( with no )) to end it, which are subshells", () => {

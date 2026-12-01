@@ -899,6 +899,11 @@ interface Frame {
   wordAgain: string;
   /** Whether the word being read holds a quote or a backslash: a here-document whose end does joins none of its lines. */
   quotedWord: boolean;
+  /**
+   * In the zsh reading, the `(` open in the word being read, which zsh
+   * reads as part of it, as a pattern's group, with the blanks and `#` in it.
+   */
+  group: number;
   /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
   next: "word" | "target" | "here" | "here-tabs";
   /** What ends it: `)`, `]`, a backtick, or nothing for the line's own. */
@@ -953,6 +958,7 @@ function frameAt(end: string, from: number, closeAt: number, limit: number, join
     word: undefined,
     wordAgain: "",
     quotedWord: false,
+    group: 0,
     next: "word",
     end,
     open: 0,
@@ -1468,6 +1474,7 @@ function readAs(command: string, shell: Shell): Reading {
     frame.word = undefined;
     frame.wordAgain = "";
     frame.quotedWord = false;
+    frame.group = 0;
   };
   /** Keeps what the command's words so far say of a subscript after them (`settingsOnly`). */
   const passWord = (word: string) => {
@@ -1825,8 +1832,19 @@ function readAs(command: string, shell: Shell): Reading {
     } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
       endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
       at += 1;
+    } else if (char === "(" && frame.word !== undefined && frame.word !== "=" && shell === "zsh") {
+      // zsh reads a `(` inside a word, though not the `=(` that runs a command, as part of it.
+      add(char);
+      frame.group += 1;
+      at += 1;
+    } else if (char === ")" && frame.group > 0) {
+      add(char);
+      frame.group -= 1;
+      at += 1;
     } else if (char === "(") {
       const wordStarts = frame.word === undefined;
+      // zsh reads a `(` inside a word as part of it.
+      if (!wordStarts) zshMayDiffer = true;
       endCommand(true);
       frame.open += 1;
       at += 1;
@@ -1875,7 +1893,8 @@ function readAs(command: string, shell: Shell): Reading {
         if (command[at] === ">" || command[at] === "&" || command[at] === "|") at += 1;
       }
     } else if (/\s/u.test(char)) {
-      endWord();
+      if (frame.group > 0) add(char);
+      else endWord();
       at += 1;
     } else {
       add(char);
