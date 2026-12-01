@@ -29,6 +29,7 @@ const TAG: Record<PhoneKind, string | null> = {
   failed: "x",
   ended: "stop_sign",
   "quiet-summary": null,
+  "limit-summary": null,
 };
 
 /** The push for one message, to the topic. */

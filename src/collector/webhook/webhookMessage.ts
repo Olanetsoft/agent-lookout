@@ -8,7 +8,9 @@ import {
   summaryLine,
   WHILE_QUIET,
 } from "../../core/time-rules/timeRulesWords.ts";
+import { HELD_BACK, heldLine } from "../outbound/heldWords.ts";
 import type {
+  HeldFacts,
   OverFacts,
   ReminderFacts,
   SummaryFacts,
@@ -32,9 +34,11 @@ import type {
  * A reminder of a long wait is the post of a wait with `reminder: true`, and a
  * line that says how long it has waited. A repeat of it says which it is, in
  * `repeat`. When quiet hours end, the post that
- * sums them up is a `WebhookSummaryPost`, with `event: "quiet-summary"`.
+ * sums them up is a `WebhookSummaryPost`, with `event: "quiet-summary"`. The
+ * one post for the sessions that finished, failed or ended while the hourly
+ * limit held them back is a `WebhookHeldPost`, with `event: "limit-summary"`.
  */
-export type WebhookPost = WebhookEventPost | WebhookSummaryPost;
+export type WebhookPost = WebhookEventPost | WebhookSummaryPost | WebhookHeldPost;
 
 /** The post for one event: a wait, a reminder of one, or a session that finished, failed or ended. */
 export interface WebhookEventPost {
@@ -111,6 +115,20 @@ export interface WebhookSummaryPost {
 
 /** The most items one summary post holds. */
 export const MAX_SUMMARY_ITEMS = 100;
+
+/**
+ * The post for the sessions that finished, failed or ended while the hourly
+ * limit held them back: the first few named in `text`, and each kept in
+ * `items`, oldest first, with when it was seen.
+ */
+export interface WebhookHeldPost {
+  text: string;
+  event: "limit-summary";
+  /** At most `MAX_HELD_KEPT`, oldest first. */
+  items: WebhookSummaryItem[];
+  /** How many more there were than `items` holds. Left out when none. */
+  more?: number;
+}
 
 /**
  * Text made safe for the line Slack shows. Slack reads `<...>` as a mention or
@@ -228,6 +246,23 @@ export function summaryPost(facts: SummaryFacts): WebhookSummaryPost {
     to: new Date(facts.to).toISOString(),
     items,
     ...(more > 0 && { more }),
+  };
+}
+
+/**
+ * The post for the sessions the hourly limit held back: "Held back by the
+ * hourly limit: billing-webhooks finished and search-indexing ended".
+ */
+export function heldPost(facts: HeldFacts): WebhookHeldPost {
+  return {
+    text: slackSafe(`${HELD_BACK}: ${heldLine(facts)}`),
+    event: "limit-summary",
+    items: facts.items.map((item) => ({
+      event: item.event,
+      session: sessionOf(item.session, item.agent),
+      at: new Date(item.seenAt).toISOString(),
+    })),
+    ...(facts.more > 0 && { more: facts.more }),
   };
 }
 

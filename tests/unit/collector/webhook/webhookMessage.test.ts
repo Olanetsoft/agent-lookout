@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import type { SummaryFacts, WaitFacts } from "@collector/outbound/outboundChannel";
+import type { HeldFacts, SummaryFacts, WaitFacts } from "@collector/outbound/outboundChannel";
 import {
+  heldPost,
   MAX_SUMMARY_ITEMS,
   overPost,
   reminderPost,
@@ -464,6 +465,60 @@ describe("summaryPost", () => {
     );
     expect(post.text).toBe("While quiet: &lt;!channel&gt; ended");
     expect(post).not.toHaveProperty("more");
+  });
+});
+
+/** Sessions the hourly limit held back as they finished, failed or ended. */
+function held(count: number, more = 0, seenAt = BEGUN): HeldFacts {
+  const events = ["finished", "ended", "failed"] as const;
+  return {
+    items: Array.from({ length: count }, (_, index) => ({
+      event: events[index % 3] ?? "finished",
+      session: makeSession({
+        name: `session-${index + 1}`,
+        cwd: `/Users/example/code/session-${index + 1}`,
+        project: `session-${index + 1}`,
+        surface: "terminal",
+        waitingText: "Run: npm publish",
+      }),
+      agent: "Claude Code",
+      seenAt: seenAt + index * 60_000,
+    })),
+    more,
+    now: seenAt + 3_600_000,
+  };
+}
+
+describe("heldPost", () => {
+  test("names the first few in one line, and each kept in fields of its own, with how many more", () => {
+    const post = heldPost(held(5, 2));
+    expect(post).toEqual({
+      text: "Held back by the hourly limit: session-1 finished, session-2 ended, session-3 failed, session-4 finished and 3 more",
+      event: "limit-summary",
+      items: [1, 2, 3, 4, 5].map((n) => ({
+        event: ["finished", "ended", "failed"][(n - 1) % 3],
+        session: {
+          name: `session-${n}`,
+          agent: "Claude Code",
+          folder: `session-${n}`,
+          app: "Terminal",
+        },
+        at: new Date(BEGUN + (n - 1) * 60_000).toISOString(),
+      })),
+      more: 2,
+    });
+    expect(heldPost(held(2))).not.toHaveProperty("more");
+    expect(JSON.stringify(post)).not.toContain("npm publish");
+    expect(JSON.stringify(post)).not.toContain("/Users/example");
+  });
+
+  test("a name meant to ping a channel is made safe in the line", () => {
+    const facts = held(1);
+    const item = facts.items[0];
+    if (item) item.session = makeSession({ name: "<!channel> @everyone" });
+    expect(heldPost({ ...facts, more: 1 }).text).toBe(
+      "Held back by the hourly limit: &lt;!channel&gt; @\u200beveryone finished and 1 more",
+    );
   });
 });
 

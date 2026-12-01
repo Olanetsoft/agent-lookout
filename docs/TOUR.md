@@ -1478,7 +1478,7 @@ Each channel also reads its own `_EVENTS`, `_AFTER` (in seconds, 60 by default) 
 - `outboundChannel.ts` holds `createOutboundChannel`. A channel supplies only what a message says and how it is sent. When to send and what to include are decided here, once, so the four channels cannot drift apart. It came with the webhook (ce14907), so email and the webhook could share one set of rules.
   - A wait is sent once it has lasted the delay, if it is still open. A wait you answer inside a minute is not worth an email.
   - A session that finished, failed or ended is sent at once.
-  - Each channel sends at most 20 an hour (`SENDS_PER_HOUR` in `src/core/api.ts`). The timing is in `outboundTiming.ts`.
+  - Each channel sends at most 20 an hour (`SENDS_PER_HOUR` in `src/core/api.ts`). The timing is in `outboundTiming.ts`. When the limit lets some go, waits go before finishes, and the finishes it held back go as one message that names a few and counts the rest (#512), so a busy hour of finishes never hides a wait.
   - Each message is tried once and never again. `last()` says how it went, and the channel's card shows that.
   - Messages go out after the poll, one at a time. `handle` never throws, so a dead mail server cannot stop a poll.
 - `outboundSettings.ts` has the readers all four channels share. A setting that cannot be read turns its channel off, with one line that names the setting and never its value.

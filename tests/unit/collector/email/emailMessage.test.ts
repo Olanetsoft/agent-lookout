@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { overEmail, reminderEmail, summaryEmail, waitEmail } from "@collector/email/emailMessage";
-import type { SummaryFacts, WaitFacts } from "@collector/outbound/outboundChannel";
+import {
+  heldEmail,
+  overEmail,
+  reminderEmail,
+  summaryEmail,
+  waitEmail,
+} from "@collector/email/emailMessage";
+import type { HeldFacts, SummaryFacts, WaitFacts } from "@collector/outbound/outboundChannel";
 import { clockAt, durationInWords } from "@core/duration";
 import type { Session } from "@core/sessions/session";
 import { MAX_LINE_LENGTH, MAX_WAITING_TEXT_LENGTH, waitingText } from "@core/text";
@@ -458,6 +464,53 @@ describe("summaryEmail", () => {
     expect(email.text.split("\n")).toContain(
       `api Bcc: someone@example.com failed at ${clockAt(FROM, TO)}.`,
     );
+  });
+});
+
+/** Sessions the hourly limit held back as they finished, failed or ended. */
+function held(count: number, more = 0, seenAt = BEGUN): HeldFacts {
+  const events = ["finished", "ended", "failed"] as const;
+  return {
+    items: Array.from({ length: count }, (_, index) => ({
+      event: events[index % 3] ?? "finished",
+      session: makeSession({
+        name: `session-${index + 1}`,
+        cwd: `/Users/example/code/session-${index + 1}`,
+        project: `session-${index + 1}`,
+        surface: "terminal",
+        waitingText: "Run: npm publish",
+      }),
+      agent: "Claude Code",
+      seenAt: seenAt + index * 60_000,
+    })),
+    more,
+    now: seenAt + 3_600_000,
+  };
+}
+
+describe("heldEmail", () => {
+  test("names the first few in the subject, each kept on a line with when it was seen, and counts the rest", () => {
+    expect(heldEmail(held(2))).toEqual({
+      subject: "Held back by the hourly limit: session-1 finished and session-2 ended",
+      text: [
+        "The limit of 20 emails an hour held these back:",
+        "",
+        "session-1 finished at 14:01.",
+        "session-2 ended at 14:02.",
+        "",
+        "Sent by Agent Lookout on your computer. To stop these emails, start it again without AGENT_LOOKOUT_EMAIL_TO.",
+        "",
+      ].join("\n"),
+    });
+
+    const many = heldEmail(held(5, 7));
+    expect(many.subject).toBe(
+      "Held back by the hourly limit: session-1 finished, session-2 ended, session-3 failed and 9 more",
+    );
+    expect(many.text).toContain("session-5 ended at 14:05.\nAnd 7 more.\n");
+    // Nothing of what a session was asking, and no folder path.
+    expect(many.text).not.toContain("npm publish");
+    expect(many.text).not.toContain("/Users/example");
   });
 });
 

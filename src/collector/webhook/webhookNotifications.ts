@@ -2,6 +2,7 @@ import type { WebhookStatusResponse } from "../../core/api.ts";
 import type { SessionsSnapshot } from "../../core/sessions/session.ts";
 import { createOutboundChannel } from "../outbound/outboundChannel.ts";
 import {
+  heldPost,
   overPost,
   reminderPost,
   summaryPost,
@@ -68,6 +69,7 @@ export function createWebhookNotifications(
     overMessage: overPost,
     reminderMessage: reminderPost,
     summaryMessage: summaryPost,
+    heldMessage: heldPost,
     send: (post) => sender.send(post),
     failure: "the post could not be sent",
     now: options.now,

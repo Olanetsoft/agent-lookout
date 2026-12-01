@@ -30,6 +30,7 @@ describe("pushoverBody", () => {
     ["failed", -1],
     ["ended", -1],
     ["quiet-summary", -1],
+    ["limit-summary", -1],
   ])(
     "a push of %s has priority %i, never one that sounds through Pushover's own quiet hours",
     (kind, priority) => {

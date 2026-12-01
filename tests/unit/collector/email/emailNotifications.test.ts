@@ -580,7 +580,7 @@ describe("finished, failed and ended", () => {
     expect(subjects(sender)).toEqual(["session-1 ended"]);
   });
 
-  test("a wait and a finish are emailed together under one hourly limit, and a finish it held goes once the hour lets it", async () => {
+  test("a wait and a finish are emailed together under one hourly limit, and the finishes it held go as one once the hour lets it", async () => {
     const sender = fakeSender();
     const { email, poll } = setUp({ events: ["needs-you", "finished"], afterMs: 0 }, sender);
     const many = (count: number, make: (n: number) => Session) =>
@@ -605,25 +605,58 @@ describe("finished, failed and ended", () => {
     expect(subjects(sender).slice(18)).toEqual(["session-19 finished", "session-20 finished"]);
     expect(email.status().limitedUntil).toBe(T0 + 2 * SECOND + HOUR_MS);
 
-    // The hour has passed. The three held go, in the order they finished.
+    // The hour has passed. The three held go as one email, in the order they finished.
     await poll(
       HOUR_MS + 4 * SECOND,
       many(18, (n) => waiting(n)),
     );
-    expect(subjects(sender).slice(20, 23)).toEqual([
-      "session-21 finished",
-      "session-22 finished",
-      "session-23 finished",
+    expect(subjects(sender).slice(20)).toEqual([
+      "Held back by the hourly limit: session-21 finished, session-22 finished and session-23 finished",
     ]);
-    // A held finish says when it was seen, at 4 seconds, not when it went an
-    // hour later. On a clock where that hour passed midnight, the day is added.
+    // Each says when it was seen, at 4 seconds, not when it went an hour
+    // later. On a clock where that hour passed midnight, the day is added.
+    const seen = clockAt(T0 + 4 * SECOND, T0 + HOUR_MS + 4 * SECOND);
     expect(sender.sent[20]?.text).toContain(
-      `Agent Lookout saw this at ${clockAt(T0 + 4 * SECOND, T0 + HOUR_MS + 4 * SECOND)}.`,
+      [21, 22, 23].map((n) => `session-${n} finished at ${seen}.`).join("\n"),
     );
     await email.settled();
   });
 
-  test("when the hourly limit lets one go, a finish held back goes before a wait held longer", async () => {
+  test("past the hourly limit a wait goes within the hour, however many finish, and the finishes held go as one that counts the rest", async () => {
+    const sender = fakeSender();
+    const { poll } = setUp({ events: ["needs-you", "finished"], afterMs: 0 }, sender);
+    const ids = Array.from({ length: 101 }, (_, index) => index + 1);
+    await poll(
+      0,
+      ids.map((n) => working(n)),
+    );
+    // A hundred finish over half an hour, and session-101 begins to wait at 35 minutes.
+    for (const n of ids.slice(0, 100)) {
+      await poll(n * 18 * SECOND, [
+        ...ids.slice(0, n).map((done) => over(done, "finished")),
+        ...ids.slice(n).map((rest) => working(rest)),
+      ]);
+    }
+    const finished = ids.slice(0, 100).map((n) => over(n, "finished"));
+    await poll(35 * 60 * SECOND, [...finished, waiting(101)]);
+    expect(sender.sent).toHaveLength(SENDS_PER_HOUR);
+
+    // The first send of the hour is an hour old, so the wait goes, then the finishes held, as one.
+    await poll(HOUR_MS + 18 * SECOND, [...finished, waiting(101)]);
+    expect(subjects(sender).slice(SENDS_PER_HOUR)).toEqual([
+      "session-101 is waiting for permission",
+    ]);
+    await poll(HOUR_MS + 36 * SECOND, [...finished, waiting(101)]);
+    expect(subjects(sender).slice(SENDS_PER_HOUR + 1)).toEqual([
+      "Held back by the hourly limit: session-21 finished, session-22 finished, session-23 finished and 77 more",
+    ]);
+    const held = sender.sent[SENDS_PER_HOUR + 1]?.text ?? "";
+    expect(held).toContain("session-70 finished at ");
+    expect(held).not.toContain("session-71 finished at ");
+    expect(held).toContain("And 30 more.");
+  });
+
+  test("when the hourly limit lets one go, a wait held back goes before a finish held longer", async () => {
     const sender = fakeSender();
     const { poll } = setUp({ events: ["needs-you", "finished"], afterMs: 0 }, sender);
     const sessions = (waits: number, last: Session) => [
@@ -641,13 +674,16 @@ describe("finished, failed and ended", () => {
     await poll(20 * 60 * SECOND, sessions(21, over(22, "finished")));
     expect(sender.sent).toHaveLength(SENDS_PER_HOUR);
 
-    // The first email of the hour is an hour old, so one more can go.
+    // The first email of the hour is an hour old, so one more can go: the wait.
     await poll(HOUR_MS + 2 * SECOND, sessions(21, over(22, "finished")));
-    expect(subjects(sender).slice(SENDS_PER_HOUR)).toEqual(["session-22 finished"]);
+    expect(subjects(sender).slice(SENDS_PER_HOUR)).toEqual([
+      "session-21 is waiting for permission",
+    ]);
+    // One finish held alone goes as its own email.
     await poll(HOUR_MS + 4 * SECOND, sessions(21, over(22, "finished")));
     expect(subjects(sender).slice(SENDS_PER_HOUR)).toEqual([
-      "session-22 finished",
       "session-21 is waiting for permission",
+      "session-22 finished",
     ]);
   });
 
