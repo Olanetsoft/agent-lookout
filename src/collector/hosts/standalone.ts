@@ -7,7 +7,7 @@
 // process to hang the stop signals on and to end. Tests run it against a
 // temporary folder, without a build and without starting another process.
 
-import { existsSync } from "node:fs";
+import { existsSync, fstatSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 
@@ -33,11 +33,17 @@ export interface HostProcess {
   once(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   /** Listens for each SIGHUP, which a terminal sends as it closes. */
   on(signal: "SIGHUP", listener: () => void): unknown;
-  /** Where it prints: `isTTY` is true for a terminal. */
-  stdout: { isTTY?: boolean };
-  stderr: { isTTY?: boolean };
+  /** Where it prints: its file descriptor, and `isTTY`, true for a terminal. */
+  stdout: Output;
+  stderr: Output;
   /** Ends the process with this exit code. */
   exit(code: number): void;
+}
+
+/** One of the streams the host prints to. */
+export interface Output {
+  fd: number;
+  isTTY?: boolean;
 }
 
 export interface StandaloneOptions {
@@ -61,10 +67,12 @@ export interface StandaloneOptions {
  * Starts the standalone server and stops it on SIGINT or SIGTERM, or on SIGHUP
  * when its terminal closes, ending the process with 0 once it has closed.
  *
- * A start whose output goes to a file or a pipe, as one run in the background
- * does, keeps running on SIGHUP. `nohup` cannot do that for it: Node puts the
- * SIGHUP that `nohup` ignores back to its default as it starts, so a handler
- * that does nothing is what keeps it.
+ * A start whose output all goes to a file or `/dev/null`, as one run in the
+ * background does, keeps running on SIGHUP. `nohup` cannot do that for it:
+ * Node puts the SIGHUP that `nohup` ignores back to its default as it starts,
+ * so a handler that does nothing is what keeps it. One that prints to a pipe,
+ * as to `tee`, stops as one in a terminal does: the terminal closing ends
+ * `tee` too.
  *
  * A problem the person can act on, such as a refused address, a taken port or a
  * missing build, is printed as a sentence and ends the process with 1.
@@ -138,10 +146,25 @@ export async function runStandalone(options: StandaloneOptions): Promise<Address
   host.once("SIGTERM", shutDown);
   let hungUp = false;
   host.on("SIGHUP", () => {
-    if (hungUp || !(host.stdout.isTTY || host.stderr.isTTY)) return;
+    if (hungUp || (outlivesTerminal(host.stdout) && outlivesTerminal(host.stderr))) return;
     hungUp = true;
     shutDown();
   });
 
   return address;
+}
+
+/**
+ * Whether what is printed to this stream still goes somewhere once the
+ * terminal closes: true for a file or `/dev/null`, and false for a terminal or
+ * a pipe, or one that cannot be told.
+ */
+function outlivesTerminal(output: Output): boolean {
+  if (output.isTTY) return false;
+  try {
+    const stats = fstatSync(output.fd);
+    return stats.isFile() || stats.isCharacterDevice();
+  } catch {
+    return false;
+  }
 }

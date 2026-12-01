@@ -763,4 +763,17 @@ describe("agent-lookout start, as a process", () => {
     },
     30_000,
   );
+
+  // As `agent-lookout 2>&1 | tee agent-lookout.log` prints, in a terminal
+  // that also ends tee as it closes.
+  test.skipIf(process.platform === "win32")(
+    "printing to a pipe, it stops with 0 when its terminal closes",
+    async () => {
+      const { child, exited, port } = await startClone();
+      expect((await request(port, "/api/health")).status).toBe(200);
+      child.kill("SIGHUP");
+      expect(await exited).toBe(0);
+    },
+    30_000,
+  );
 });
