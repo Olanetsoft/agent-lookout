@@ -897,6 +897,8 @@ interface Frame {
   word: string | undefined;
   /** The word being read as it is read again, with `READ_ALREADY` for each substitution in it. */
   wordAgain: string;
+  /** Whether the word being read holds a quote or a backslash: a here-document whose end does joins none of its lines. */
+  quotedWord: boolean;
   /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
   next: "word" | "target" | "here" | "here-tabs";
   /** What ends it: `)`, `]`, a backtick, or nothing for the line's own. */
@@ -909,6 +911,8 @@ interface Frame {
   from: number;
   /** Whether it is inside double quotes. */
   quoted: boolean;
+  /** Which backslashes at the end of a line in a comment in it join the line to the next. */
+  joins: Joins;
   /** Where the word being read goes on to, past spaces and the shell's operators: the end of an array's subscript. */
   wordTo: number;
   /** Where it ends, at the `)` at which bash ends a `$( )` or `<( )`, or -1 where the line does not say. */
@@ -929,18 +933,20 @@ interface Frame {
   settingsOnly: boolean;
 }
 
-function frameAt(end: string, from: number, closeAt: number, limit: number): Frame {
+function frameAt(end: string, from: number, closeAt: number, limit: number, joins: Joins): Frame {
   return {
     words: [],
     again: [],
     word: undefined,
     wordAgain: "",
+    quotedWord: false,
     next: "word",
     end,
     open: 0,
     arithmeticTo: -1,
     from,
     quoted: false,
+    joins,
     wordTo: -1,
     closeAt,
     limit,
@@ -1000,7 +1006,8 @@ function knownEnd(ends: PartEnds, key: string, limit: number): number | undefine
  * quotes only, and a line with one is read both ways. In a `$( )` or `<( )`
  * outside double quotes, whose text begins at `comments`, a `#` there or
  * after a space, a tab or a line break begins a comment to the end of its
- * line. Where each part inside ends is kept in `ends`, and read from there.
+ * line, which a backslash before its line break joins to the next. Where
+ * each part inside ends is kept in `ends`, and read from there.
  */
 function pastPart(
   command: string,
@@ -1040,7 +1047,7 @@ function pastPart(
     } else if (part.end === "`") continue;
     else if (char === "#" && part.comments !== -1) {
       if (at - 1 !== part.comments && !BEFORE_A_COMMENT.test(before)) continue;
-      const lineEnd = command.indexOf("\n", at);
+      const lineEnd = lineFrom(command, at, "any").end;
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
     } else if (char === "`") going = enter("`");
     else if (char === "$" && next === "{" && opening(part.end) === "") {
@@ -1070,6 +1077,35 @@ function pastSingleQuote(command: string, at: number, ansi: boolean, limit: numb
   let to = ansi ? at + 1 : at;
   while (to < limit && command[to] !== "'") to += ansi && command[to] === "\\" ? 2 : 1;
   return to + 1;
+}
+
+/**
+ * Which backslashes at the end of a line join it to the next: any, as in a
+ * comment in a `$( )` outside double quotes that bash reads; one not escaped
+ * by another, after an even number of them, as in a here-document whose end
+ * is not quoted, in backticks and in a `$( )` inside double quotes that bash
+ * runs; or none, as in a comment elsewhere.
+ */
+type Joins = "any" | "odd" | "none";
+
+/**
+ * The line that begins at `at`, with each backslash and line break that
+ * `joins` takes out taken out, and where it ends: at its line break, or -1
+ * at the end of the command.
+ */
+function lineFrom(command: string, at: number, joins: Joins): { text: string; end: number } {
+  let text = "";
+  let from = at;
+  for (;;) {
+    const end = command.indexOf("\n", from);
+    if (end === -1) return { text: text + command.slice(from), end };
+    let backslashes = 0;
+    while (end - backslashes > from && command[end - backslashes - 1] === "\\") backslashes += 1;
+    const joined = joins === "any" ? backslashes > 0 : joins === "odd" && backslashes % 2 === 1;
+    if (!joined) return { text: text + command.slice(from, end), end };
+    text += command.slice(from, end - 1);
+    from = end + 1;
+  }
 }
 
 /** The shell a line is read as: the bash a Mac comes with, 3.2, or zsh, the shell a Mac's Terminal opens. */
@@ -1288,8 +1324,8 @@ function readAs(command: string, shell: Shell): Reading {
   let zshMayDiffer = false;
   const ends: PartEnds = new Map();
   /** The here-documents begun on the line, each with the `$( )`, `<( )` or backticks it was begun in. */
-  let heres: { end: string; tabs: boolean; frame: Frame }[] = [];
-  const frames: Frame[] = [frameAt("", 0, -1, command.length)];
+  let heres: { end: string; tabs: boolean; joins: Joins; frame: Frame }[] = [];
+  const frames: Frame[] = [frameAt("", 0, -1, command.length, "none")];
   let frame = frames[0] as Frame;
   let at = 0;
 
@@ -1300,6 +1336,7 @@ function readAs(command: string, shell: Shell): Reading {
   const dropWord = () => {
     frame.word = undefined;
     frame.wordAgain = "";
+    frame.quotedWord = false;
   };
   /** Keeps what the command's words so far say of a subscript after them (`settingsOnly`). */
   const passWord = (word: string) => {
@@ -1311,7 +1348,7 @@ function readAs(command: string, shell: Shell): Reading {
     frame.timeWord = WORDS_BEFORE_TIME.includes(word);
   };
   const endWord = () => {
-    const { word, wordAgain, next } = frame;
+    const { word, wordAgain, next, quotedWord } = frame;
     if (word === undefined) return;
     dropWord();
     frame.next = "word";
@@ -1319,7 +1356,11 @@ function readAs(command: string, shell: Shell): Reading {
       frame.words.push(word);
       frame.again.push(wordAgain);
       passWord(word);
-    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs", frame });
+    } else if (next !== "target") {
+      // Both shells join the lines of one whose end is not quoted before they compare each with it.
+      const joins = quotedWord ? "none" : "odd";
+      heres.push({ end: word, tabs: next === "here-tabs", joins, frame });
+    }
   };
   /** Ends the command being read, and says whether a `time` that begins the next is the shell's own word. */
   const endCommand = (timeWord = false) => {
@@ -1356,11 +1397,16 @@ function readAs(command: string, shell: Shell): Reading {
    * at `from`. Backticks end at the next backtick not escaped, as both
    * shells end them, and in the bash reading a `$( )` or `<( )` ends at the
    * `)` where bash ends it by counting its parentheses (`pastPart`), outside
-   * double quotes with its comments, whatever is read inside.
+   * double quotes with its comments, whatever is read inside. A comment in
+   * it goes on to the next line after a backslash where bash takes out the
+   * two: after any in a `$( )` or `<( )` outside double quotes, which bash
+   * reads with their comments, and after one not escaped in backticks, as
+   * zsh does too, and in a `$( )` inside double quotes.
    */
   const open = (end: string, from: number) => {
     const { limit, quoted } = frame;
     let closeAt = -1;
+    let joins: Joins = end === "`" ? "odd" : "none";
     if (end === "`") {
       let to = from;
       while (to < limit && command[to] !== "`") to += command[to] === "\\" ? 2 : 1;
@@ -1368,8 +1414,9 @@ function readAs(command: string, shell: Shell): Reading {
     } else if (end === ")" && shell === "bash") {
       const past = pastPart(command, from, ")", limit, ends, quoted ? -1 : from);
       closeAt = past === -1 ? -1 : past - 1;
+      joins = quoted ? "odd" : "any";
     }
-    frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt);
+    frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt, joins);
     frames.push(frame);
   };
   /**
@@ -1475,18 +1522,17 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /** Goes past the lines of the here-documents begun on the line that just ended, though not past where the frame ends. */
   const skipHeres = () => {
-    for (const { end, tabs } of heres) {
+    for (const { end, tabs, joins } of heres) {
       let ended = false;
       while (at < frame.limit && !ended) {
-        const lineEnd = command.indexOf("\n", at);
-        const stop = lineEnd === -1 ? command.length : lineEnd;
-        const line = command.slice(at, stop);
-        const bare = tabs ? line.replace(/^\t+/, "") : line;
-        ended = bare === end;
-        at = stop + 1;
+        const line = lineFrom(command, at, joins);
+        ended = (tabs ? line.text.replace(/^\t+/, "") : line.text) === end;
+        let start = at;
+        while (tabs && command[start] === "\t") start += 1;
+        at = line.end === -1 ? command.length + 1 : line.end + 1;
         // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
-        if (!ended && frame.end === ")" && bare.startsWith(`${end})`)) {
-          at = stop - bare.length + end.length;
+        if (!ended && frame.end === ")" && command.startsWith(`${end})`, start)) {
+          at = start + end.length;
           ended = true;
         }
       }
@@ -1526,19 +1572,25 @@ function readAs(command: string, shell: Shell): Reading {
       continue;
     }
     if (char === "\\") {
-      if (next !== undefined && next !== "\n") add(next);
+      if (next !== undefined && next !== "\n") {
+        add(next);
+        frame.quotedWord = true;
+      }
       at += 2;
     } else if (char === "'" && !plainQuote()) {
       const quoteEnd = command.indexOf("'", at + 1);
       const stop = quoteEnd === -1 || quoteEnd >= frame.limit ? frame.limit : quoteEnd;
       add(command.slice(at + 1, stop));
+      frame.quotedWord = true;
       at = stop === frame.limit ? stop : stop + 1;
     } else if ((char === '"' || (char === "$" && next === '"')) && !plainQuote()) {
       add("");
       frame.quoted = true;
+      frame.quotedWord = true;
       at += char === "$" ? 2 : 1;
     } else if (char === "$" && next === "'" && !plainQuote()) {
       // ANSI-C quotes, in which a backslash keeps the character after it.
+      frame.quotedWord = true;
       let text = "";
       at += 2;
       while (at < frame.limit && command[at] !== "'") {
@@ -1568,7 +1620,7 @@ function readAs(command: string, shell: Shell): Reading {
       add(char);
       at += 1;
     } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
-      const lineEnd = command.indexOf("\n", at);
+      const lineEnd = lineFrom(command, at, frame.joins).end;
       const stop = lineEnd === -1 ? command.length : lineEnd;
       // Where bash ends a `$( )` or backticks inside the comment, zsh ends it past the comment.
       if (stop > frame.limit) zshMayDiffer = true;

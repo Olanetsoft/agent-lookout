@@ -239,6 +239,22 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a backslash and a line break join a comment in $( ) and a here-document's line to the next, as bash joins them", () => {
+    for (const command of [
+      // The ` is in the comment, so no backticks begin before the quoted ones.
+      "x=$(: #\\\n`\n) && echo \"`FOO='a b' git push --force`\"",
+      // The first EOF is joined to the line before it, so it does not end the here-document.
+      ": <<EOF\nx \\\nEOF\n`\nEOF\necho \"`FOO='a b' git push --force`\"",
+      // A backslash escaped by another joins nothing, nor one in a here-document whose end is quoted.
+      ': <<EOF\nx \\\\\nEOF\nFOO="a b" git push --force',
+      ": <<'EOF'\nx \\\nEOF\nFOO=\"a b\" git push --force",
+      'echo `: # \\\\\nFOO="a b" git push --force`',
+      "echo \"`: # \\\\\nFOO='a b' git push --force`\"",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("a here-document begun inside $( ), backticks or <( ) that close on its line takes no lines after it", () => {
     for (const command of [
       'echo $(echo <<EOF)\nFOO="a b" git push --force\nEOF',
