@@ -223,6 +223,30 @@ describe("routes", () => {
     expect(none).toEqual({ events: [] });
   });
 
+  test("/api/events with after lists what was added after that event, in the same millisecond too", async () => {
+    const server = await serve();
+    const a = makeSession({ id: "claude-code:a", name: "demo-a" });
+    const b = makeSession({ id: "claude-code:b", name: "demo-b" });
+    await server.poll(0, []);
+    await server.poll(2_000, [a]);
+    const [held] = (await request(server.port, "/api/events")).json<EventsResponse>().events;
+    expect(held).toMatchObject({ sessionId: a.id, at: T0 + 2_000 });
+    await server.poll(2_000, [a, b]);
+
+    const since = `/api/events?since=${held!.at}`;
+    const next = (
+      await request(server.port, `${since}&after=${encodeURIComponent(held!.id)}`)
+    ).json<EventsResponse>();
+    expect(next.events.map((event) => [event.sessionId, event.at - T0])).toEqual([[b.id, 2_000]]);
+
+    // A page that sends the time alone is answered as before, and never sent what it holds.
+    const alone = (await request(server.port, since)).json<EventsResponse>();
+    expect(alone.events.map((event) => event.id)).not.toContain(held!.id);
+    // An id no event has is passed over, and since is read as without it.
+    expect((await request(server.port, `${since}&after=nothing`)).json()).toEqual(alone);
+    expect((await request(server.port, `${since}&after=`)).json()).toEqual(alone);
+  });
+
   test("/api/events never returns more than 200", async () => {
     const server = await serve();
     const many = Array.from({ length: 250 }, (_, index) =>

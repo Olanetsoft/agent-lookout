@@ -233,6 +233,19 @@ test("ending the sessions left running ends the stale one asked for, and says wh
   expect(store.getState().snapshot!.sessions.some((s) => s.id === stale.id)).toBe(false);
 });
 
+test("asked as the page asks, by the time and the id of the first event of the last answer, nothing is sent again", async () => {
+  store.show("waiting");
+  const checkout = store.getState().snapshot!.sessions.find((s) => s.name === "checkout-flow")!;
+  await stop(checkout.id);
+  const all = (await json("/api/events?since=0")).body.events as { id: string; at: number }[];
+  const [first] = all;
+  // A Stop adds two events at one time, and the page holds them both.
+  expect(all.filter((event) => event.at === first!.at)).toHaveLength(2);
+
+  const asked = `/api/events?since=${first!.at}&after=${encodeURIComponent(first!.id)}`;
+  expect((await json(asked)).body.events).toEqual([]);
+});
+
 test("events since a moment are only the later ones", async () => {
   const all = store.getState().events;
   const { body } = await json(`/api/events?since=${all[1].at}`);
