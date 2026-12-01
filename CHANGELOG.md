@@ -2,13 +2,18 @@
 
 Changes that a user of Agent Lookout would notice, newest first.
 
+## Unreleased
+
+### Fixed
+
+- An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)
+
 ## 0.2.33 - 2026-12-01
 
 An allow rule leaves to you more git, npm and go commands that name a program to run through one of their options, such as a shortened `--upload-pac` or `git rebase -x`, and a deny or an ask rule finds the command it names in lines it used to read in the wrong pieces. An OpenCode, Kilo Code or MiMo Code session that asks you a question stays listed, a status file's session whose agent was killed leaves, a wait's notice no longer queues behind finishes, and on macOS and Linux, Agent Lookout run in the background with its output in a file keeps running when its terminal closes.
 
 ### Fixed
 
-- An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)
 - A control reached with Shift+Tab, or brought into view, stops below the header, which stays at the top as the page scrolls. Before, moving back through the Overview scrolled each control to the top of the window, behind the header. (#523)
 - In the Mac app's Settings, Check for Updates… keeps the keyboard's focus while it checks, and takes no second press then. When a check finds a version ready, focus goes to Install and Restart in its place, and pressing that moves it to Check for Updates…, which takes no press while the version installs. Before, focus went to the page itself, and the focus ring and a screen reader's place were lost. (#526)
 - A permission request whose tool has a long name, as an MCP tool's can, or whose description has a word too long for the line, wraps it, in Needs you and in the session's details. Before, it ran past the window, and in a narrow one the page scrolled sideways. (#530)
