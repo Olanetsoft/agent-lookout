@@ -170,6 +170,9 @@ describe("every command in a line, read a second time as the shell reads it", ()
     expect(shellCommandWords("kubectl --context 'prod (eu)' delete pod x")).toEqual([
       ["kubectl", "--context", "prod (eu)", "delete", "pod", "x"],
     ]);
+    expect(shellCommandWords("git commit -m 'a | b < c > d {e} `f`\ng' --no-verify")).toEqual([
+      ["git", "commit", "-m", "a | b < c > d {e} `f`\ng", "--no-verify"],
+    ]);
   });
 
   test("a backslash and a line break are taken out together", () => {
@@ -317,11 +320,18 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["ls", "sudo ls"],
     // More than it says, which is the safe way to be wrong.
     ["git push:*", "git commit -m push"],
-    // A bracket, & or ; in a quoted word, a \ line break, a redirection, a quoted
-    // variable before it, or $( ), ${ } or backticks in a word.
+    // A parenthesis, a brace, a backtick, ;, &, |, <, > or a line break in a quoted
+    // word, a \ line break, $( ), ${ }, backticks or a redirection among its words,
+    // and a redirection or a variable set with quotes, += or an index before it.
     ["git commit --no-verify:*", 'git commit -m "fix(parser): drop it" --no-verify'],
     ["git commit --no-verify:*", 'git commit -m "docs: this & that" --no-verify'],
     ["git commit --no-verify:*", 'git commit -m "one; two" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "a | b" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "a < b > c" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "drop {x}" --no-verify'],
+    ["git commit --no-verify:*", "git commit -m 'use `x`' --no-verify"],
+    ["git commit --no-verify:*", 'git commit -m "use `x`" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "one\ntwo" --no-verify'],
     ["gh pr merge --admin:*", "gh pr merge 12 \\\n  --squash \\\n  --admin"],
     ["git push:*", "gi\\\nt push"],
     ["git push:*", 'GIT_SSH_COMMAND="ssh -i key" git push'],
