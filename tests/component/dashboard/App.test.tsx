@@ -1126,6 +1126,90 @@ test.each([1180, 1000, 760, 620, 375])(
   },
 );
 
+test.each([1280, 375])(
+  "at %i pixels, once Agent Lookout is started again as another version, every view says under the header to reload the page",
+  async (width) => {
+    await page.viewport(width, 900);
+    // The version Agent Lookout says it is, null for no answer, and how often it was asked.
+    let running: string | null = __APP_VERSION__;
+    let reads = 0;
+    setApiHost(async (path, init) => {
+      // The notification setting goes to the same route, with keepalive. That is not a read.
+      if (path === "/api/health" && init?.keepalive !== true) {
+        reads += 1;
+        if (running === null) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ ok: true, version: running }));
+      }
+      return path === "/api/waits"
+        ? new Response(JSON.stringify(quietWaits(Date.now())))
+        : new Response("{}");
+    });
+    const notice = () => document.querySelector<HTMLElement>('[data-slot="version-notice"]');
+    const versionRow = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-slot="fact-row"]')]
+        .filter((row) => row.querySelector("dt")?.textContent === "Version")
+        .map((row) => [
+          row.querySelector("dd")?.textContent,
+          row.querySelector('[data-part="note"]')?.textContent ?? null,
+        ]);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const store = fixedStore(liveState());
+    await render(<App store={store} />);
+
+    // The page's own version is running: nothing is said.
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await settle();
+    expect(notice()).toBeNull();
+
+    // Updated with the page open. Answers from the run the page knows ask nothing again.
+    running = "99.0.0";
+    store.set(liveState());
+    await settle();
+    expect(reads).toBe(1);
+    expect(notice()).toBeNull();
+
+    // Started again: the history's start is new, and the version is read again.
+    store.set(liveState({ history: history(1, collectorStartedAt + MINUTE) }));
+    await vi.waitFor(() => expect(notice()).not.toBeNull());
+    expect(reads).toBe(2);
+    const words = `This page is from v${__APP_VERSION__}, and Agent Lookout v99.0.0 is running.`;
+    expect(notice()!.querySelector('[data-slot="callout"]')?.getAttribute("role")).toBe("status");
+    expect(notice()!.textContent).toBe(`Reload this page${words}`);
+
+    for (const view of ["overview", "sources", "settings"] as const) {
+      await userEvent.click(railLink(view));
+      await vi.waitFor(() => expect(main().dataset.view).toBe(view));
+      const box = notice()!.getBoundingClientRect();
+      // Under the header and over the view, inside the window.
+      expect(box.top, view).toBeGreaterThanOrEqual(header().getBoundingClientRect().bottom);
+      expect(box.bottom, view).toBeLessThanOrEqual(main().getBoundingClientRect().top);
+      expect(box.right, view).toBeLessThanOrEqual(window.innerWidth);
+      expect(document.documentElement.scrollWidth, view).toBeLessThanOrEqual(window.innerWidth);
+      expect(notice()!.textContent, view).toBe(`Reload this page${words}`);
+      // Nothing in it is warm: no session needs the person.
+      expect(warmPaint(notice()!), view).toEqual([]);
+    }
+    // Settings' This copy gives the version running too, with its own line under it.
+    expect(versionRow()).toEqual([
+      ["v99.0.0", `This page is from v${__APP_VERSION__}, not the version running. Reload it.`],
+    ]);
+
+    // A read that gets no answer keeps the version last read.
+    running = null;
+    store.set(liveState({ history: history(1, collectorStartedAt + 2 * MINUTE) }));
+    await vi.waitFor(() => expect(reads).toBe(3));
+    await settle();
+    expect(notice()!.textContent).toBe(`Reload this page${words}`);
+
+    // Started again as the page's own version: the note goes.
+    running = __APP_VERSION__;
+    store.set(liveState({ history: history(1, collectorStartedAt + 3 * MINUTE) }));
+    await vi.waitFor(() => expect(notice()).toBeNull());
+    expect(reads).toBe(4);
+    expect(versionRow()).toEqual([[`v${__APP_VERSION__}`, null]]);
+  },
+);
+
 test.each([1180, 1000, 760, 620, 375])(
   "at %i pixels wide in the Mac app's window, the window's buttons sit on the rail's top cell, the chrome moves the window, and nothing runs off the side",
   async (width) => {
@@ -1943,7 +2027,7 @@ test("pressing the button in Settings tells the app at once, in one request that
   const told: [string, string | null, boolean][] = [];
   setApiHost(async (path, init) => {
     // The Email, Webhook, ntfy, Pushover and Pull requests cards read whether they are
-    // set up, the Time rules card what they are, and This copy which version runs,
+    // set up, the Time rules card what they are, and the page which version runs,
     // without keepalive. Those reads are not the news here.
     if (
       path === "/api/email" ||

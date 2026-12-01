@@ -25,7 +25,6 @@ import {
 } from "@dashboard/hooks/app/useNotificationTest";
 import { useNow } from "@dashboard/hooks/data/useNow";
 import { useNotificationSetting } from "@dashboard/hooks/notifications/useNotificationSetting";
-import { useRunningVersion } from "@dashboard/hooks/settings/useRunningVersion";
 import {
   useOutboundStatus,
   type OutboundStatusReading,
@@ -510,10 +509,7 @@ function whereDataGoes(sending: Sending): string | null {
 }
 
 interface SettingsViewProps {
-  /**
-   * The history the page holds, as `/api/history` last answered. Null before
-   * the app has answered. A new `startedAt` has the running version read again.
-   */
+  /** The history the page holds, as `/api/history` last answered. Null before the app has answered. */
   history?: Pick<HistoryResponse, "startedAt" | "since" | "kept"> | null;
   now?: number;
   /** Told once the history has been cleared, so the page reads it again at once. */
@@ -533,6 +529,8 @@ interface SettingsViewProps {
   inApp?: boolean;
   /** Whether permission prompts can be answered from here, as the sessions' answer says. Null before it. */
   answering?: AnsweringStatus | null;
+  /** The version of Agent Lookout running, as `/api/health` last said it. Null before it has. */
+  running?: string | null;
 }
 
 /**
@@ -546,10 +544,10 @@ interface SettingsViewProps {
  * app, whether permission prompts can be answered from here, and the
  * permission rules that answer them for the person.
  *
- * The version in This copy is the one running, as `/api/health` says, read
- * again whenever Agent Lookout has been started again. When the page is of
- * another, as a page left open while Agent Lookout was updated and started
- * again is, a line under it says to reload the page.
+ * The version in This copy is the one running, as the page last read it from
+ * `/api/health`, and the page's own until then. When the page is of another,
+ * as a page left open while Agent Lookout was updated and started again is, a
+ * line under it says to reload the page, as the note under the header does.
  *
  * The page knows it is in the app's window by its address. In a browser there
  * is no Menu bar card, no Keep awake card and no Updates card: a browser tab
@@ -565,6 +563,7 @@ export function SettingsView({
   snapshot = null,
   inApp = inAppWindow(),
   answering = null,
+  running = null,
 }: SettingsViewProps = {}) {
   const { preference, setPreference } = useTheme();
   // The page's own clock, when the page does not hand one in.
@@ -575,7 +574,7 @@ export function SettingsView({
   const pushover = useOutboundStatus(fetchPushoverStatus);
   const pullRequests = useOutboundStatus(fetchPullRequestsStatus);
   // The page's own version until the app has said which is running.
-  const running = useRunningVersion(history?.startedAt ?? null) ?? __APP_VERSION__;
+  const version = running ?? __APP_VERSION__;
   // Emails, webhook posts and pushes are the only things Agent Lookout sends
   // off this computer, and only once set up, with the names gh sends GitHub
   // for pull requests, once those are on and gh can be asked.
@@ -667,12 +666,12 @@ export function SettingsView({
               label='Version'
               mono
               note={
-                running === __APP_VERSION__
+                version === __APP_VERSION__
                   ? undefined
                   : `This page is from v${__APP_VERSION__}, not the version running. Reload it.`
               }
             >
-              v{running}
+              v{version}
             </FactRow>
             <FactRow label='Your data'>
               {dataGoes !== null && <FactText>{dataGoes}</FactText>}

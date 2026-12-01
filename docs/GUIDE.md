@@ -10,7 +10,7 @@ Node.js 22.12 or newer, or the Mac app, which needs none, and Claude Code, Codex
 
 A rail down the left edge moves between three views: Overview, Sources and Settings. The mark at the top of the rail lights up while any session needs you, so you can see it from every view. The browser tab's title gives the number that need you, as in `(2) Agent Lookout`.
 
-The header over each view says how many sessions are being watched and, in a wide window, when they were last checked. Click that line to open Sources. The switch on the right moves between the Night and Day themes; in a narrow window it is one round button that shows the moon or the sun and switches to the other. The magnifier beside it opens the search: see [Keyboard](#keyboard).
+The header over each view says how many sessions are being watched and, in a wide window, when they were last checked. Click that line to open Sources. The switch on the right moves between the Night and Day themes; in a narrow window it is one round button that shows the moon or the sun and switches to the other. The magnifier beside it opens the search: see [Keyboard](#keyboard). When the page is of another version than the Agent Lookout running, as a page left open while Agent Lookout was updated and started again can be, a note under the header says, on every view, to reload the page.
 
 ### Overview
 
