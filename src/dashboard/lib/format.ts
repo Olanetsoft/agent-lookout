@@ -7,6 +7,7 @@ import {
   partsInWords,
   type DurationPart,
 } from "@core/duration";
+import { localDate } from "@core/time-rules/localTime";
 
 // The full form of a duration, its words and the clock live in the core, so the
 // `agent-lookout` command and an email say a wait and a time as the page does.
@@ -66,10 +67,16 @@ export function formatClock(at: number): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
+/**
+ * Writes a day `localDate` gives, whose UTC fields hold it, so the date is on
+ * the clock `formatClock` reads, in the zone the computer is in now. Left to
+ * its own zone, it would keep the one the page opened in.
+ */
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
   month: "short",
   day: "numeric",
+  timeZone: "UTC",
 });
 
 function sameLocalDay(a: number, b: number): boolean {
@@ -84,10 +91,11 @@ function sameLocalDay(a: number, b: number): boolean {
 
 /**
  * A full local date and time, for a tooltip: `Sep 30, 2026 14:12:24`. The clock
- * is the same 24-hour clock as everywhere else on the page.
+ * is the same 24-hour clock as everywhere else on the page, and the date is
+ * that clock's, after the computer moves to another time zone too.
  */
 export function formatFullTime(at: number): string {
-  return `${dateFormat.format(new Date(at))} ${formatClock(at)}`;
+  return `${dateFormat.format(localDate(at))} ${formatClock(at)}`;
 }
 
 /**

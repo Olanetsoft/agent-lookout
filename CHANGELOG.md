@@ -9,6 +9,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 - A control reached with Shift+Tab, or brought into view, stops below the header, which stays at the top as the page scrolls. Before, moving back through the Overview scrolled each control to the top of the window, behind the header. (#523)
 - In the Mac app's Settings, Check for Updates… and Install and Restart keep the keyboard's focus while they work, and take no second press then. When a check finds a version ready, focus goes to Install and Restart in its place. Before, focus went to the page itself, and the focus ring and a screen reader's place were lost. (#526)
 - A permission request whose tool has a long name, as an MCP tool's can, or whose description has a word too long for the line, wraps it, in Needs you and in the session's details. Before, it ran past the window, and in a narrow one the page scrolled sideways. (#530)
+- After the computer moves to another time zone, the dates with times in a session's details, the status times, the Events log, the permission rules' answers and Sources are the new zone's, as their clocks are, without a reload. Before, they paired the old zone's date with the new zone's clock, which could be a day off. (#528)
 
 ## 0.2.32 - 2026-11-25
 
