@@ -406,16 +406,18 @@ const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letter
  * The one-letter options through which a git subcommand runs a program, which
  * git takes attached to their value or after other letters too: `git clone -u
  * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`, `git difftool
- * -yx ./x`, `git grep -O./x`, `git instaweb -ld ./x` for its web server and
- * `-b` for its browser. Each is read after its subcommand only, as `git push
- * -u`, `git add -u` and `git branch -d` are ordinary, and in its own capitals,
- * as `git grep -o` is.
+ * -yx ./x`, `git grep -O./x`, and `git instaweb -ld ./x` for its web server,
+ * `-b` for its browser and `-m` for the folder its web server loads modules
+ * from. Each is read after its subcommand only, as `git push -u`, `git add -u`
+ * and `git branch -d` are ordinary, and in its own capitals, as `git grep -o`
+ * is. A letter counts anywhere in a word of one dash, in a value attached to
+ * another letter too, as in `git clone -bcut`, which refuses more than it must.
  */
 const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["clone", "cu"],
   ["difftool", "x"],
   ["grep", "O"],
-  ["instaweb", "bd"],
+  ["instaweb", "bdm"],
   ["rebase", "x"],
 ]);
 
@@ -431,8 +433,9 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
  * - `git filter-branch`'s `--setup` and its seven filters are shell code it
  *   runs once before it begins, and for each commit or tag.
  * - `git daemon --access-hook` is run before each request it serves.
- * - `git instaweb --httpd` is the web server it starts, and `--browser` the
- *   browser it opens the page in.
+ * - `git instaweb --httpd` is the web server it starts, `--browser` the
+ *   browser it opens the page in, and `--module-path` the folder from which
+ *   Apache, when git's settings choose it, loads its modules.
  *
  * Each is found whole or shortened, as git takes most options
  * (`TAKES_A_SHORTENED_OPTION`). filter-branch and daemon take only the whole
@@ -456,7 +459,7 @@ const GIT_OPTIONS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, readonly string[]> = n
   ],
   ["init", ["template"]],
   ["init-db", ["template"]],
-  ["instaweb", ["browser", "httpd"]],
+  ["instaweb", ["browser", "httpd", "module-path"]],
 ]);
 
 /** The git subcommand whose options are read by Perl's rules, not git's (`SEND_EMAIL_COMMANDS`). */

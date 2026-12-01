@@ -482,6 +482,8 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["git instaweb:*", "git instaweb --ht ./x.sh"],
       ["git instaweb:*", "git instaweb -ld ./x.sh"],
       ["git instaweb:*", "git instaweb --browser=./x.sh"],
+      ["git instaweb:*", "git instaweb -m ./mods"],
+      ["git instaweb:*", "git instaweb --module-path=./mods"],
     ] as const) {
       expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
     }

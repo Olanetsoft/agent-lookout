@@ -1002,6 +1002,12 @@ describe("git filter-branch's filters, git daemon's hook and git instaweb's serv
     ["git instaweb --br ./x.sh"],
     ["git instaweb -b ./x.sh"],
     ["git instaweb -lb./x.sh"],
+    // The folder from which Apache, when git's settings choose it, loads its modules.
+    ["git instaweb --module-path=./mods"],
+    ["git instaweb --mod ./mods"],
+    ["git instaweb -m ./mods"],
+    ["git instaweb -lm ./mods"],
+    ["git instaweb -m/usr/lib/apache2/modules"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
