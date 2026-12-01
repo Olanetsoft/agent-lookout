@@ -1210,14 +1210,19 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /**
    * Opens a `$( )`, `$[ ]`, `<( )` or backticks at `at`, whose text begins
-   * at `from`. In the bash reading, a `$( )` or `<( )` ends at the `)` where
-   * bash ends it by counting its parentheses (`pastPart`), outside double
-   * quotes with its comments, whatever is read inside.
+   * at `from`. Backticks end at the next backtick not escaped, as both
+   * shells end them, and in the bash reading a `$( )` or `<( )` ends at the
+   * `)` where bash ends it by counting its parentheses (`pastPart`), outside
+   * double quotes with its comments, whatever is read inside.
    */
   const open = (end: string, from: number) => {
     const { limit, quoted } = frame;
     let closeAt = -1;
-    if (end === ")" && shell === "bash") {
+    if (end === "`") {
+      let to = from;
+      while (to < limit && command[to] !== "`") to += command[to] === "\\" ? 2 : 1;
+      closeAt = to < limit ? to : -1;
+    } else if (end === ")" && shell === "bash") {
       const past = pastPart(command, from, ")", limit, quoted ? -1 : from);
       closeAt = past === -1 ? -1 : past - 1;
     }

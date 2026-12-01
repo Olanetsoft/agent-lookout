@@ -395,6 +395,25 @@ describe("every command in a line, read a second time as the shell reads it", ()
     expect(shellCommandWords("echo $(echo $[1+(2)])")).toContainEqual(["echo", "$[1+(2)]"]);
   });
 
+  test("backticks end at the next backtick not escaped, whatever is left open inside", () => {
+    for (const command of [
+      'x=`: echo "${B:-"}"` & FOO="a b" git push --force',
+      'x=`: ${B:-\'}`\nFOO="a b" git push --force',
+      'x=`: $[`] FOO="a b" git push --force',
+      'echo `echo a # x`; FOO="a b" git push --force',
+      'echo "`: a["]+=7`"\nFOO="a b" git push --force',
+      'echo `: <<EOF\nx`\nFOO="a b" git push --force\nEOF',
+      'echo `echo $(echo a`; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo `echo \\`date\\``; git status")).toEqual([
+      ["echo", "`date`"],
+      ["echo", "`echo \\`date\\``"],
+      ["git", "status"],
+    ]);
+  });
+
   test("variables set before a command are passed over, quoted, added to or indexed", () => {
     expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
     expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
