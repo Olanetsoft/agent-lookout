@@ -863,6 +863,9 @@ export function looseCommandWords(command: string): string[][] {
  */
 const SETTING = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
+/** A variable's name, which an array's subscript may follow, as in `A[1]=…`. */
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /** The words passed over before a command in the second reading: those of the first, and a group's braces. */
 const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
 
@@ -898,6 +901,8 @@ interface Frame {
   from: number;
   /** Whether it is inside double quotes. */
   quoted: boolean;
+  /** Where the word being read goes on to, past spaces and the shell's operators: the end of an array's subscript. */
+  wordTo: number;
 }
 
 function frameAt(end: string, from: number): Frame {
@@ -912,6 +917,7 @@ function frameAt(end: string, from: number): Frame {
     arithmeticTo: -1,
     from,
     quoted: false,
+    wordTo: -1,
   };
 }
 
@@ -1106,7 +1112,7 @@ interface Reading {
   commands: string[][];
   /** The words to read as lines of their own, after a program that runs another. */
   runLines: string[];
-  /** Whether the line holds a `${ }` or arithmetic, which zsh may end elsewhere than bash. */
+  /** Whether the line holds a `${ }`, arithmetic or an array's subscript, which zsh may read otherwise than bash. */
   zshMayDiffer: boolean;
 }
 
@@ -1206,6 +1212,23 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /** Whether the text being read is arithmetic, in which `<<` shifts and `#` is no comment. */
   const inArithmetic = () => at < frame.arithmeticTo;
+  /**
+   * Whether a `[` at `at` begins an array's subscript, as in `A[1<<2]=7`,
+   * which bash reads to its `]` as part of the word: after a name, where a
+   * variable can be set, outside arithmetic. zsh reads the line otherwise.
+   */
+  const beginsSubscript = () => {
+    const { word } = frame;
+    if (shell !== "bash" || word === undefined || frame.next !== "word" || inArithmetic()) {
+      return false;
+    }
+    const start = at - word.length;
+    if (!NAME.test(word) || command.slice(start, at) !== word) return false;
+    if (start > 0 && !WORD_END.test(command[start - 1] as string)) return false;
+    return frame.words.every(
+      (before) => SETTING.test(before) || WORDS_BEFORE_A_COMMAND.includes(before),
+    );
+  };
   /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
   const plainQuote = () => shell === "zsh" && inArithmetic();
   /** Ends the innermost `$( )`, `$[ ]`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
@@ -1307,6 +1330,14 @@ function readAs(command: string, shell: Shell): Reading {
     } else if (char === "`") {
       if (frame.end === "`") close(at + 1);
       else open("`");
+      at += 1;
+    } else if (at < frame.wordTo) {
+      add(char);
+      at += 1;
+    } else if (char === "[" && beginsSubscript()) {
+      zshMayDiffer = true;
+      frame.wordTo = pastPart(command, at + 1, "]");
+      add(char);
       at += 1;
     } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
       const lineEnd = command.indexOf("\n", at);
