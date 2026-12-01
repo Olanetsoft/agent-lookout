@@ -7,6 +7,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 ### Fixed
 
 - A control reached with Shift+Tab, or brought into view, stops below the header, which stays at the top as the page scrolls. Before, moving back through the Overview scrolled each control to the top of the window, behind the header. (#523)
+- In the Mac app's Settings, Check for Updates… and Install and Restart keep the keyboard's focus while they work, and take no second press then. When a check finds a version ready, focus goes to Install and Restart in its place. Before, focus went to the page itself, and the focus ring and a screen reader's place were lost. (#526)
 
 ## 0.2.32 - 2026-11-25
 

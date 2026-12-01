@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { UPDATES_HASH } from "@core/appUpdate";
 import { Button } from "@dashboard/components/ui/controls/Button";
@@ -33,12 +33,25 @@ const LINK =
  * cannot be installed where the app runs, or a check that did not work, is
  * said in the info note, with a link to the release page. Nothing here is
  * warm. Before the app has answered, the card says nothing.
+ *
+ * A button keeps its focus while it cannot be pressed, and a press then does
+ * nothing. When one button takes the other's place, as Install and Restart
+ * takes Check for Updates…'s when a check finds a version ready, focus on the
+ * one goes to the other.
  */
 export function UpdatesCard() {
   const { reading, pressed, check, install, setAutomatic } = useAppUpdate();
   // "Last checked" says the day once the check was not today.
   const now = useNow();
   const card = useRef<HTMLElement>(null);
+  // Focus on the button goes to the one drawn in its place, unless it has gone somewhere since.
+  const focused = useRef(false);
+  const keepFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (focused.current && document.activeElement === document.body) button?.focus();
+    return () => {
+      focused.current = button === document.activeElement;
+    };
+  }, []);
 
   // The app menu's Check for Updates… opens Settings at this card.
   useEffect(() => {
@@ -67,15 +80,22 @@ export function UpdatesCard() {
           {/* Two buttons, so a double click on one does not press the other. */}
           {words !== null &&
             (words.install ? (
-              <Button key='install' size='sm' onClick={install} disabled={pressed !== null}>
+              <Button
+                key='install'
+                ref={keepFocus}
+                size='sm'
+                onClick={install}
+                aria-disabled={pressed !== null || undefined}
+              >
                 Install and Restart
               </Button>
             ) : (
               <Button
                 key='check'
+                ref={keepFocus}
                 size='sm'
                 onClick={check}
-                disabled={!words.canCheck || pressed !== null}
+                aria-disabled={!words.canCheck || pressed !== null || undefined}
               >
                 Check for Updates…
               </Button>

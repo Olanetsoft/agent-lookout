@@ -7,6 +7,7 @@ import {
   requestUpdateCheck,
   requestUpdateInstall,
 } from "@dashboard/lib/updates/appUpdate";
+import { updateWords } from "@dashboard/lib/updates/updateWords";
 
 /** How often the card reads the status while a check, a download or an install is under way. */
 export const UPDATE_BUSY_REFRESH_MS = 1_000;
@@ -21,7 +22,9 @@ export interface AppUpdate {
   reading: UpdateReading;
   /** Which press is waiting for the app's answer. */
   pressed: "check" | "install" | null;
+  /** Asks the app to check. A press while one is waiting, or while a check or an install is under way, does nothing. */
   check: () => void;
+  /** Asks the app to install the version that is ready. A press while one is waiting does nothing. */
   install: () => void;
   setAutomatic: (on: boolean) => void;
 }
@@ -44,15 +47,30 @@ function busy(reading: UpdateReading): boolean {
  * the three things the card can ask the app to do. A press updates the card
  * with the app's answer. Only the Updates card uses it, and Settings draws
  * that only in the app's window, so a page in a browser never asks.
+ *
+ * The card's buttons keep their focus while they cannot be pressed, so a press
+ * then reaches the hook, which takes no press while another waits for its
+ * answer, and no check while one or an install is under way.
  */
 export function useAppUpdate(): AppUpdate {
   const [reading, setReading] = useState<UpdateReading>(null);
   const [pressed, setPressed] = useState<"check" | "install" | null>(null);
   const mounted = useRef(true);
+  // What the card shows, and whether a press waits for its answer, for the next press to read at once.
+  const shown = useRef<UpdateReading>(null);
+  const waiting = useRef(false);
 
-  const take = useCallback((answer: AppUpdateStatus | null) => {
-    if (mounted.current) setReading(answer ?? "unknown");
+  const show = useCallback((next: UpdateReading) => {
+    shown.current = next;
+    setReading(next);
   }, []);
+
+  const take = useCallback(
+    (answer: AppUpdateStatus | null) => {
+      if (mounted.current) show(answer ?? "unknown");
+    },
+    [show],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -73,41 +91,48 @@ export function useAppUpdate(): AppUpdate {
   }, [reading, isBusy, take]);
 
   const check = useCallback(() => {
+    const before = shown.current;
+    const known = before !== null && before !== "unknown";
+    if (waiting.current || (known && !updateWords(before).canCheck)) return;
+    waiting.current = true;
     setPressed("check");
     // Said at once, as the app says it, so a slow answer does not look like none.
-    setReading((before) =>
-      before === null || before === "unknown" || underWay(before)
-        ? before
-        : { ...before, update: { phase: "checking" } },
-    );
+    if (known && !underWay(before)) show({ ...before, update: { phase: "checking" } });
     void requestUpdateCheck().then((answer) => {
+      waiting.current = false;
       if (!mounted.current) return;
       setPressed(null);
       // An answer that could not be read leaves the card as it was, and the next read catches up.
-      if (answer !== null) setReading(answer);
+      if (answer !== null) show(answer);
     });
-  }, []);
+  }, [show]);
 
   const install = useCallback(() => {
+    if (waiting.current) return;
+    waiting.current = true;
     setPressed("install");
     // Said at once: the app checks and unpacks the version before it answers.
-    setReading((before) => {
-      if (before === null || before === "unknown" || before.update.phase !== "ready") return before;
+    const before = shown.current;
+    if (before !== null && before !== "unknown" && before.update.phase === "ready") {
       const { version, notesUrl } = before.update;
-      return { ...before, update: { phase: "installing", version, notesUrl } };
-    });
+      show({ ...before, update: { phase: "installing", version, notesUrl } });
+    }
     void requestUpdateInstall().then((answer) => {
+      waiting.current = false;
       if (!mounted.current) return;
       setPressed(null);
-      if (answer !== null) setReading(answer);
+      if (answer !== null) show(answer);
     });
-  }, []);
+  }, [show]);
 
-  const setAutomatic = useCallback((on: boolean) => {
-    void requestAutomaticUpdates(on).then((answer) => {
-      if (mounted.current && answer !== null) setReading(answer);
-    });
-  }, []);
+  const setAutomatic = useCallback(
+    (on: boolean) => {
+      void requestAutomaticUpdates(on).then((answer) => {
+        if (mounted.current && answer !== null) show(answer);
+      });
+    },
+    [show],
+  );
 
   return { reading, pressed, check, install, setAutomatic };
 }
