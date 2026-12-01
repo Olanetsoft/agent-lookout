@@ -801,6 +801,14 @@ describe("an option through which a program runs another", () => {
     ["npm test --NO-no-script-shell=./x.sh"],
     ["npm test --no-node-options=--require=./y.js"],
     ["npm test --no-no-node-o=--require=./y.js"],
+    // npm hands an option in other capitals, or with `_` for `-`, on to a script's npm, which reads it.
+    ["npm test --SCRIPT-SHELL=./x.sh"],
+    ["npm test --script_shell=./x.sh"],
+    ["npm test --Script_Shell ./x.sh"],
+    ["npm test --NODE-OPTIONS=--require=./y.js"],
+    ["npm test --node_options=--require=./y.js"],
+    ["npm test --No-Script-Shell=./x.sh"],
+    ["npm test --CALL=./x.sh"],
     // git grep's pager and git difftool's command.
     ["git grep -O./x.sh needle"],
     ["git grep -iO./x.sh needle"],
@@ -836,6 +844,264 @@ describe("an option through which a program runs another", () => {
     ["git clean -fdx"],
     ["go build -ldflags=-s -o out ."],
   ])("%s is not, as no start of such an option is in it", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("git send-email's options that run a command", () => {
+  test.each([
+    ["git send-email --sendmail-cmd=./x.sh 0001.patch"],
+    ["git send-email --sendmail-cmd ./x.sh 0001.patch"],
+    ["git send-email --to-cmd=./x.sh 0001.patch"],
+    ["git send-email --cc-cmd ./x.sh 0001.patch"],
+    ["git send-email --header-cmd=./x.sh 0001.patch"],
+    // Shortened as git takes them, from the shortest start no other option shares.
+    ["git send-email --sendm=./x.sh 0001.patch"],
+    ["git send-email --to-cm ./x.sh 0001.patch"],
+    ["git send-email --cc-cm=./x.sh 0001.patch"],
+    ["git send-email --he ./x.sh 0001.patch"],
+    ["git send-email --head=./x.sh 0001.patch"],
+    // `h` alone is help, but with a value it is header-cmd.
+    ["git send-email --h=./x.sh 0001.patch"],
+    ["git send-email -h=./x.sh 0001.patch"],
+    ["git send-email --H=./x.sh 0001.patch"],
+    // After one dash or a `+`, and in any capitals.
+    ["git send-email -sendmail-cmd ./x.sh 0001.patch"],
+    ["git send-email +sendmail-cmd=./x.sh 0001.patch"],
+    ["git send-email -to-cm ./x.sh 0001.patch"],
+    ["git send-email +he=./x.sh 0001.patch"],
+    ["git send-email --TO-CMD=./x.sh 0001.patch"],
+    ["git send-email --Sendmail-Cmd ./x.sh 0001.patch"],
+    // Anywhere: after a patch, and after a -- that another option takes as its value.
+    ["git send-email 0001.patch --to-cmd ./x.sh"],
+    ["git send-email --to -- --sendmail-cmd=./x.sh 0001.patch"],
+    // After git's own options, in any capitals, and as git-send-email.
+    ["git -C repo send-email --sendmail-cmd=./x.sh 0001.patch"],
+    ["git --no-pager send-email --header-cmd ./x.sh 0001.patch"],
+    ["git SEND-EMAIL --cc-cmd=./x.sh 0001.patch"],
+    ["git-send-email --to-cmd=./x.sh 0001.patch"],
+    ["/usr/libexec/git-core/git-send-email --sendmail-cmd ./x.sh 0001.patch"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git send-email --smtp-server=/tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server /tmp/x.sh 0001.patch"],
+    ["git send-email -smtp-server /tmp/x.sh 0001.patch"],
+    ["git send-email +smtp-server=/tmp/x.sh 0001.patch"],
+    ["git send-email --SMTP-Server=/tmp/x.sh 0001.patch"],
+    // Git for Windows takes a drive letter as the start of a path.
+    ["git send-email --smtp-server=C:x.exe 0001.patch"],
+    ["git send-email --smtp-server c:/x.exe 0001.patch"],
+    // git takes out --identity and --no-identity before it pairs an option with its value.
+    ["git send-email --smtp-server --identity=work /tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server -i work /tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server --no-identity /tmp/x.sh 0001.patch"],
+    // The last one counts.
+    ["git send-email --smtp-server=smtp.example.com --smtp-server /tmp/x.sh 0001.patch"],
+  ])("%s, whose server is a program's path", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git send-email --to=a@example.com 0001-fix.patch"],
+    ["git send-email --to a@example.com --cc b@example.com outgoing/"],
+    ["git send-email --to=a@example.com --cc=b@example.com --suppress-cc=all --dry-run -2"],
+    ["git send-email --annotate --compose --to=list@example.com --cover-letter -3"],
+    ["git send-email --from=me@example.com --subject=x --in-reply-to=id@example.com 0001.patch"],
+    ["git send-email --sender=me@example.com --to-cover --cc-cover 0001.patch"],
+    ["git send-email --no-header-cmd --no-to --no-cc 0001.patch"],
+    // Help, which runs nothing, though a start of --header-cmd.
+    ["git send-email -h"],
+    ["git send-email --h 0001.patch"],
+    ["git send-email --no-thread --confirm=always --batch-size 10 --relogin-delay 5 0001.patch"],
+    ["git send-email -v2 --to=a@example.com origin/main.."],
+    [
+      "git send-email --smtp-server=smtp.example.com --smtp-server-port=587 --smtp-encryption=tls --smtp-user=me 0001.patch",
+    ],
+    // The word after the option is its value, a host, and a patch named by its path is a patch.
+    ["git send-email --smtp-server smtp.example.com /tmp/0001.patch"],
+    // Another subcommand's --to and --cc name addresses.
+    ["git format-patch --to=a@example.com --cc=b@example.com -3"],
+    ["git log --cc"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("a template whose hooks a new repository runs", () => {
+  test.each([
+    ["git clone --template=./t https://github.com/owner/repo.git"],
+    ["git clone --template ./t https://github.com/owner/repo.git"],
+    ["git clone --te=./t https://github.com/owner/repo.git"],
+    ["git clone --tem ./t https://github.com/owner/repo.git"],
+    ["git clone https://github.com/owner/repo.git dir --template=./t"],
+    ["git CLONE --template=./t https://github.com/owner/repo.git"],
+    ["git -C dir clone --template ./t https://github.com/owner/repo.git"],
+    ["git-clone --template=./t https://github.com/owner/repo.git"],
+    ["git init --template=./t repo"],
+    ["git init --t=./t repo"],
+    // git init-db is git init by its older name.
+    ["git init-db --template=./t repo"],
+    ["git init-db --te ./t repo"],
+    ["git -C dir init-db --template ./t"],
+    ["git-init-db --template=./t repo"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git clone https://github.com/owner/repo.git"],
+    ["git clone --depth 1 https://github.com/owner/repo.git"],
+    ["git clone -b main --single-branch https://github.com/owner/repo.git dir"],
+    ["git clone --filter=blob:none https://github.com/owner/repo.git"],
+    ["git clone --recurse-submodules https://github.com/owner/repo.git"],
+    ["git clone --bare https://github.com/owner/repo.git"],
+    ["git clone --mirror https://github.com/owner/repo.git"],
+    ["git clone --origin upstream -q --no-tags https://github.com/owner/repo.git"],
+    ["git clone --reference ../cache https://github.com/owner/repo.git"],
+    ["git clone --no-template https://github.com/owner/repo.git"],
+    ["git init -b main repo"],
+    ["git init-db repo"],
+    // git commit's template is the message to start from.
+    ["git commit --template=message.txt"],
+    ["git commit -t message.txt"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("git filter-branch's filters, git daemon's hook and git instaweb's server and browser", () => {
+  test.each([
+    ["git filter-branch --tree-filter ./x.sh HEAD"],
+    ["git filter-branch --setup ./x.sh HEAD"],
+    ["git filter-branch --env-filter ./x.sh HEAD"],
+    ["git filter-branch --index-filter ./x.sh HEAD"],
+    ["git filter-branch --parent-filter ./x.sh HEAD"],
+    ["git filter-branch --msg-filter ./x.sh HEAD"],
+    ["git filter-branch --commit-filter ./x.sh HEAD"],
+    ["git filter-branch --tag-name-filter ./x.sh -- --all"],
+    ["git filter-branch -f --prune-empty --msg-filter ./x.sh -- --all"],
+    ["git FILTER-BRANCH --tree-filter ./x.sh HEAD"],
+    ["git-filter-branch --index-filter ./x.sh HEAD"],
+    ["git daemon --access-hook=./x.sh /srv/git"],
+    ["git daemon --export-all --access-hook=./x.sh /srv/git"],
+    ["git-daemon --access-hook=./x.sh /srv/git"],
+    ["git instaweb --httpd=./x.sh"],
+    ["git instaweb --httpd ./x.sh"],
+    // instaweb takes any start of a long name, and its letters attached or after others.
+    ["git instaweb --h=./x.sh"],
+    ["git instaweb --ht ./x.sh"],
+    ["git instaweb -d ./x.sh"],
+    ["git instaweb -d./x.sh"],
+    ["git instaweb -ld ./x.sh"],
+    ["git instaweb start --httpd=./x.sh"],
+    ["git instaweb -- -d ./x.sh"],
+    ["git instaweb --browser=./x.sh"],
+    ["git instaweb --br ./x.sh"],
+    ["git instaweb -b ./x.sh"],
+    ["git instaweb -lb./x.sh"],
+    // The folder from which Apache, when git's settings choose it, loads its modules.
+    ["git instaweb --module-path=./mods"],
+    ["git instaweb --mod ./mods"],
+    ["git instaweb -m ./mods"],
+    ["git instaweb -lm ./mods"],
+    ["git instaweb -m/usr/lib/apache2/modules"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git filter-branch --subdirectory-filter lib -- --all"],
+    ["git filter-branch -f --prune-empty -- --all"],
+    ["git filter-branch --subdirectory-filter src --original refs/original-src HEAD"],
+    ["git filter-branch --help"],
+    ["git daemon --reuseaddr --base-path=/srv/git --export-all /srv/git"],
+    ["git daemon --verbose --port=9418 --enable=upload-archive /srv/git"],
+    ["git daemon --inetd --syslog --export-all"],
+    ["git daemon --listen=127.0.0.1 --timeout=60 --strict-paths /srv/git/repo.git"],
+    ["git instaweb --stop"],
+    ["git instaweb --start"],
+    ["git instaweb --restart"],
+    ["git instaweb --local --port 4321"],
+    ["git instaweb -l -p 4321"],
+    ["git instaweb --help"],
+    // Other subcommands' options that begin as these do.
+    ["git merge --commit main"],
+    ["git pull --commit"],
+    ["git stash pop --index"],
+    ["git apply --index fix.patch"],
+    ["git diff -b"],
+    ["git branch -d old"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
+describe("npm's editor, and not its browser", () => {
+  test.each([
+    ["npm edit lodash --editor=./x.sh"],
+    ["npm edit lodash --editor ./x.sh"],
+    ["npm edit lodash --ed=./x.sh"],
+    ["npm edit lodash -editor=./x.sh"],
+    ["npm config edit --edito=./x.sh"],
+    // npm hands the editor to every program a script runs, an npm run again among them.
+    ["npm run commit --editor=./x.sh"],
+    ["npm test -- --editor=./x.sh"],
+    // A script's npm takes the word after a start of --editor as its value.
+    ["npm run release -- --edit"],
+    ["npm test -- --edit ./x.sh"],
+    // In other capitals, or with `_`, npm hands it on as npm_config_editor, which a script's npm reads.
+    ["npm test --EDITOR=./x.sh"],
+    ["npm run commit --Editor=./x.sh"],
+    ["npm edit lodash --EDITOR ./x.sh"],
+    ["npm config edit --EDITOR=./x.sh"],
+    ["npm test -- --EDITOR=./x.sh"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["npm edit lodash"],
+    ["npm docs"],
+    ["npm docs lodash"],
+    ["npm repo"],
+    ["npm bugs"],
+    ["npm fund"],
+    ["npm help install"],
+    ["npm config get registry"],
+    ["npm config list"],
+    ["npm ls --depth=0"],
+    // npm reads --no-editor and --no-call as no editor and no call, and leaves a value after = as a word of its own.
+    ["npm edit lodash --no-editor=./x.sh"],
+    ["npm config edit --no-editor"],
+    ["npm run commit -- --no-edit"],
+    ["npm run amend -- --no-edit"],
+    ["npm test -- --no-edit"],
+    ["npm test --no-call=./x.sh"],
+    // npm 8 to 11 read any text given to --browser as true, the system's own opener, so it never runs a program it names.
+    ["npm docs --browser=./x.sh"],
+    ["npm docs lodash --browser ./x.sh"],
+    ["npm docs --br=./x.sh"],
+    ["npm bugs -browser=./x.sh"],
+    ["npm repo --no-browser=./x.sh"],
+    ["npm --browser=./x.sh docs"],
+    ["npm run docs --Browser=./x.sh"],
+    ["npm docs lodash --no-browser"],
+    ["npm docs lodash --browser=false"],
+    ["npm docs lodash --browser false"],
+    ["npm docs lodash --browser=true"],
+    ["npm docs --browser"],
+    ["npm repo lodash --no-browser"],
+    ["npm bugs lodash --no-browser"],
+    ["npm fund --no-browser --json"],
+    ["npm help install --no-browser"],
+    ["npm install --browser"],
+    ["npm test -- --browser=firefox"],
+    ["npm run e2e -- --browser=chromium"],
+    ["npm run e2e --- --browser=chromium"],
+  ])("%s is not", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(false);
   });
 });

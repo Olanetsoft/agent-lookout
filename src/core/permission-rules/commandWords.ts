@@ -325,11 +325,17 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
 /**
  * The options through which a program runs another program named in them:
  * `go test -exec=./x`, `go build -toolexec`, `npm test --script-shell=./x`,
- * `git -c core.pager=./x log`, `git push --exec=./x`,
- * `git grep --open-files-in-pager=./x`, `git difftool --extcmd=./x`. Written
- * without their dashes, as an option is found with one dash or two, and with
- * or without `=` and a value. Compared in their own capitals: git's `-C`,
- * which names a folder, is not its `-c`.
+ * `npm edit lodash --editor=./x`, `git -c core.pager=./x log`,
+ * `git push --exec=./x`, `git grep --open-files-in-pager=./x`,
+ * `git difftool --extcmd=./x`. Written without their dashes, as an option is
+ * found with one dash or two, and with or without `=` and a value. git's and
+ * go's are compared in their own capitals: git's `-C`, which names a folder,
+ * is not its `-c`. npm's are compared as npm hands them on (`npmName`).
+ * npm's are read past the `--` after which it hands the words to a script, as
+ * both reach an npm that the script runs again: before the `--`, npm hands its
+ * options on to every program a script runs, as `npm_config_` variables and
+ * the editor as `EDITOR` too, and after it, npm adds the words to the
+ * script's command.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
   git: [
@@ -343,15 +349,34 @@ export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string
     "upload-pack",
   ],
   go: ["exec", "toolexec", "vettool"],
-  npm: ["call", "node-options", "script-shell"],
+  npm: ["call", "editor", "node-options", "script-shell"],
 };
 
 /**
  * The `no-` npm takes before an option's name, any number of times and in
- * any capitals, and after which it still takes the option's value:
+ * any capitals, and after which it still takes the value of most of them:
  * `npm test --no-script-shell=./x` runs `./x`.
  */
 const NPM_NO = /^(?:no-)+/i;
+
+/**
+ * The npm options that `no-` turns off, as their type takes only text: npm
+ * reads `--no-editor` and `--no-call` as no editor and no call, and leaves a
+ * value after `=` as a word of its own. So `npm run amend -- --no-edit` hands
+ * git its own option, and an npm that the script runs reads it the same way.
+ */
+const NPM_OFF_AFTER_NO: readonly string[] = ["call", "editor"];
+
+/**
+ * An npm option's name as npm hands it on to every program a script runs, as
+ * an `npm_config_` variable: in small letters, with `-` for `_`. npm itself
+ * reads only its own spelling, but an npm that a script runs again reads the
+ * variable, so `npm test --EDITOR=./x` and `--script_shell=./x` reach that
+ * npm's editor and shell.
+ */
+function npmName(written: string): string {
+  return written.toLowerCase().replace(/_/g, "-");
+}
 
 /**
  * What in a word of a go command names a program its linker runs: the
@@ -377,24 +402,138 @@ const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letter
  * The one-letter options through which a git subcommand runs a program, which
  * git takes attached to their value or after other letters too: `git clone -u
  * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`, `git difftool
- * -yx ./x`, `git grep -O./x`. Each is read after its subcommand only, as `git
- * push -u` and `git add -u` are ordinary, and in its own capitals, as `git grep
- * -o` is.
+ * -yx ./x`, `git grep -O./x`, and `git instaweb -ld ./x` for its web server,
+ * `-b` for its browser and `-m` for the folder its web server loads modules
+ * from. Each is read after its subcommand only, as `git push -u`, `git add -u`
+ * and `git branch -d` are ordinary, and in its own capitals, as `git grep -o`
+ * is. A letter counts anywhere in a word of one dash, in a value attached to
+ * another letter too, as in `git clone -bcut`, which refuses more than it must.
  */
 const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["clone", "cu"],
   ["difftool", "x"],
   ["grep", "O"],
+  ["instaweb", "bdm"],
   ["rebase", "x"],
 ]);
 
 /**
+ * The long options through which a git subcommand runs a program, read after
+ * that subcommand only, as `git commit --template` names the message to start
+ * from and `git merge --commit` is ordinary:
+ *
+ * - `git clone --template` and `git init --template`, and `git init-db`'s,
+ *   which is git init by its older name, name a folder that git copies into
+ *   the new repository, its hooks and settings with it, and those hooks run
+ *   during the clone and at each git command there after.
+ * - `git filter-branch`'s `--setup` and its seven filters that take a command
+ *   are shell code it runs once before it begins, and for each commit or tag.
+ *   Its eighth, `--subdirectory-filter`, names a folder.
+ * - `git daemon --access-hook` is run before each request it serves.
+ * - `git instaweb --httpd` is the web server it starts, `--browser` the
+ *   browser it opens the page in, and `--module-path` the folder from which
+ *   Apache, when git's settings choose it, loads its modules.
+ *
+ * Each is found whole or shortened, as git takes most options
+ * (`TAKES_A_SHORTENED_OPTION`). filter-branch and daemon take only the whole
+ * name, so a start of one refuses more than it must.
+ */
+const GIT_OPTIONS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, readonly string[]> = new Map([
+  ["clone", ["template"]],
+  ["daemon", ["access-hook"]],
+  [
+    "filter-branch",
+    [
+      "commit-filter",
+      "env-filter",
+      "index-filter",
+      "msg-filter",
+      "parent-filter",
+      "setup",
+      "tag-name-filter",
+      "tree-filter",
+    ],
+  ],
+  ["init", ["template"]],
+  ["init-db", ["template"]],
+  ["instaweb", ["browser", "httpd", "module-path"]],
+]);
+
+/** The git subcommand whose options are read by Perl's rules, not git's (`SEND_EMAIL_COMMANDS`). */
+const SEND_EMAIL = "send-email";
+
+/**
+ * git send-email's options that run the command given to them, each with the
+ * shortest start of its name that git takes for it: `--sendmail-cmd`,
+ * `--to-cmd`, `--cc-cmd` and `--header-cmd`. send-email is a Perl script,
+ * which reads a long name after `--`, `-` or `+`, in any capitals, and any
+ * start of it that no other option shares, so `+SENDM=./x` is
+ * `--sendmail-cmd`. A shorter start is another option, as `--to` and `--cc`
+ * are, which name addresses, or one git passes on to `git format-patch`,
+ * which refuses it.
+ */
+const SEND_EMAIL_COMMANDS: ReadonlyMap<string, string> = new Map([
+  ["cc-cmd", "cc-cm"],
+  ["header-cmd", "he"],
+  ["sendmail-cmd", "sendm"],
+  ["to-cmd", "to-cm"],
+]);
+
+/**
+ * git send-email's `-h`, which asks for help, and which git passes on with a
+ * value, as in `--h=./x`, to be read as a start of `--header-cmd`.
+ */
+const SEND_EMAIL_HELP = "h";
+
+/**
+ * git send-email's mail server, which it runs as its mail program when it is
+ * a program's path (`PROGRAM_PATH`), as in `--smtp-server=/usr/sbin/sendmail`,
+ * and otherwise reaches over the network. git takes it by its whole name
+ * only, as any start of it is a start of `--smtp-server-port` too.
+ */
+const SEND_EMAIL_SERVER = "smtp-server";
+
+/** A path git send-email runs as a program: from `/`, or from a drive letter, as Git for Windows reads `C:x.exe`. */
+const PROGRAM_PATH = /^(?:\/|[A-Za-z]:)/;
+
+/** What begins a long option of git send-email: dashes or a `+`. */
+const SEND_EMAIL_START = /^(?:-+|\+)/;
+
+/**
+ * Whether the word at `index` is one of git send-email's options that run a
+ * command (`SEND_EMAIL_COMMANDS`), its `-h` with a value (`SEND_EMAIL_HELP`),
+ * or its server named by a program's path (`SEND_EMAIL_SERVER`), after `=`
+ * or as the next word. git takes `--identity`, its value and `--no-identity`
+ * out of the words before it pairs an option with the word after it, so when
+ * that word is an option, any later word that is a program's path counts,
+ * which refuses more than it must.
+ */
+function sendEmailRunsAt(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  if (!SEND_EMAIL_START.test(word)) return false;
+  const [written = "", ...value] = word.replace(SEND_EMAIL_START, "").split("=");
+  const name = written.toLowerCase();
+  for (const [option, shortest] of SEND_EMAIL_COMMANDS) {
+    if (name.startsWith(shortest) && option.startsWith(name)) return true;
+  }
+  if (name === SEND_EMAIL_HELP) return value.length > 0;
+  if (name !== SEND_EMAIL_SERVER) return false;
+  if (value.length > 0) return PROGRAM_PATH.test(value.join("="));
+  const next = words[index + 1];
+  if (next !== undefined && !SEND_EMAIL_START.test(next)) return PROGRAM_PATH.test(next);
+  return words.slice(index + 1).some((later) => PROGRAM_PATH.test(later));
+}
+
+/**
  * Whether a command's words hold an option through which its program runs
- * another, whole or shortened as the program takes it, for npm after any
- * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
- * is empty; or, for go, a word that names a program its linker runs (`GO_LINKER`).
- * A git subcommand is found wherever its word is, in any capitals, and in a
- * program named for it, such as `git-clone`, which refuses more than it must.
+ * another, whole or shortened as the program takes it, for npm as it hands
+ * the name on (`npmName`), after any `no-` too (`NPM_NO`) but for the options
+ * `no-` turns off (`NPM_OFF_AFTER_NO`), but never the `--` that ends npm's
+ * options, whose name is empty; for git send-email, as Perl reads its options
+ * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
+ * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
+ * capitals, and in a program named for it, such as `git-clone`, which
+ * refuses more than it must.
  */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
@@ -402,23 +541,40 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   const named = programOf(first);
   const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
-  const options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
+  let options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
   const shortened = TAKES_A_SHORTENED_OPTION[program];
-  const lettersOf = (word: string) =>
-    program === "git" ? (GIT_LETTERS_THAT_RUN_A_PROGRAM.get(word.toLowerCase()) ?? "") : "";
-  let letters = lettersOf(named.replace(/^git-/, ""));
-  return rest.some((word) => {
-    letters += lettersOf(word);
+  // What the git subcommands named so far bring: their letters, their long options and send-email's.
+  let letters = "";
+  let sendEmail = false;
+  const reach = (word: string) => {
+    if (program !== "git") return;
+    const subcommand = word.toLowerCase();
+    letters += GIT_LETTERS_THAT_RUN_A_PROGRAM.get(subcommand) ?? "";
+    const long = GIT_OPTIONS_THAT_RUN_A_PROGRAM.get(subcommand);
+    if (long !== undefined) options = [...options, ...long];
+    sendEmail ||= subcommand === SEND_EMAIL;
+  };
+  reach(named.replace(/^git-/, ""));
+  return rest.some((word, index) => {
+    reach(word);
     if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
+    if (sendEmail && sendEmailRunsAt(rest, index)) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
-    const [written = ""] = bare.split("=");
-    const name = program === "npm" ? written.replace(NPM_NO, "") : written;
-    if (options.includes(name)) return true;
     const dashes = word.length - bare.length;
     if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
-    if (shortened === undefined || name.length < shortened.letters) return false;
-    return dashes >= shortened.dashes && options.some((option) => option.startsWith(name));
+    const [written = ""] = bare.split("=");
+    const plain = program === "npm" ? npmName(written) : written;
+    const name = program === "npm" ? plain.replace(NPM_NO, "") : plain;
+    const isFor = (option: string) =>
+      option === name ||
+      (shortened !== undefined &&
+        dashes >= shortened.dashes &&
+        name.length >= shortened.letters &&
+        option.startsWith(name));
+    const found =
+      name === plain ? options : options.filter((option) => !NPM_OFF_AFTER_NO.includes(option));
+    return found.some(isFor);
   });
 }
 

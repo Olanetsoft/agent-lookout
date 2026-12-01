@@ -2,6 +2,13 @@
 
 Changes that a user of Agent Lookout would notice, newest first.
 
+## Unreleased
+
+### Fixed
+
+- An allow rule leaves to you a `git send-email` command with `--sendmail-cmd`, `--to-cmd`, `--cc-cmd` or `--header-cmd`, whole or shortened as git takes them, such as `--sendm=./x.sh` or `+he=./x.sh`, or with `--smtp-server` given a program's path, such as `/usr/sbin/sendmail`, and a `git clone`, `git init` or `git init-db` command with `--template`, whose hooks the new repository runs. Before, the rule answered it, and Claude Code ran that program without asking you. (#536)
+- An allow rule leaves to you `git filter-branch` with `--setup` or any of its filters that take a command, such as `--tree-filter`, `git daemon --access-hook`, `git instaweb --httpd`, `--browser` or `--module-path`, and npm's `--editor`, as in `npm edit lodash --editor=./x.sh`, whole or shortened as git and npm take them. An npm option counts in any capitals and with `_` for `-` too, as in `npm test --EDITOR=./x.sh`, which npm hands on to an npm that its script runs. Before, the rule answered it, and Claude Code ran that program without asking you. (#540)
+
 ## 0.2.33 - 2026-12-01
 
 An allow rule leaves to you more git, npm and go commands that name a program to run through one of their options, such as a shortened `--upload-pac` or `git rebase -x`, and a deny or an ask rule finds the command it names in lines it used to read in the wrong pieces. An OpenCode, Kilo Code or MiMo Code session that asks you a question stays listed, a status file's session whose agent was killed leaves, a wait's notice no longer queues behind finishes, and on macOS and Linux, Agent Lookout run in the background with its output in a file keeps running when its terminal closes.

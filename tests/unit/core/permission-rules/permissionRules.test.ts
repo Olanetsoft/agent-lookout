@@ -319,6 +319,16 @@ describe("the rules a file holds", () => {
     expect(readPermissionRules(list)).toEqual({ ok: true, rules: list });
   });
 
+  test("an allow rule for npm's ways of printing an address keeps no rule from being read", () => {
+    const list: PermissionRule[] = [
+      rule({ decision: "deny", tool: "Bash", command: "rm:*" }, "a1"),
+      rule({ decision: "allow", tool: "Bash", command: "npm docs --no-browser:*" }, "a2"),
+      rule({ decision: "allow", tool: "Bash", command: "npm fund --browser=false" }, "a3"),
+      rule({ decision: "allow", tool: "Bash", command: "npm run amend -- --no-edit" }, "a4"),
+    ];
+    expect(readPermissionRules(list)).toEqual({ ok: true, rules: list });
+  });
+
   test(`${MAX_RULES} rules are read`, () => {
     const rules = Array.from({ length: MAX_RULES }, (_, index) =>
       rule({ decision: "deny", tool: "Bash", command: `rm${index}` }, `r${index}`),
@@ -419,6 +429,25 @@ describe("allow rules that could change the rules are refused when written", () 
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "git grep -O./x.sh:*" }),
     ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "git send-email --to-cmd=./x.sh:*" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm edit lodash --editor=./x.sh" }),
+    ).toMatch(/runs another program/);
     expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run amend -- --no-edit" }),
+    ).toBeNull();
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm docs --no-browser:*" }),
+    ).toBeNull();
+    expect(
+      ruleProblem({
+        decision: "allow",
+        tool: "Bash",
+        command: "git send-email --to=a@example.com:*",
+      }),
+    ).toBeNull();
   });
 });
