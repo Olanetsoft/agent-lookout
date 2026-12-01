@@ -917,8 +917,16 @@ interface Frame {
   limit: number;
   /** Whether the command being read has had a redirection, after which bash reads no array's subscript. */
   redirected: boolean;
-  /** Whether a `time` that begins the command being read is the shell's own word (`WORDS_BEFORE_TIME`). */
+  /** Whether a `time` as the next word of the command being read is the shell's own word (`WORDS_BEFORE_TIME`). */
   timeWord: boolean;
+  /** Whether the last word of the command being read is the shell's own `time`, which `-p` may follow. */
+  afterTime: boolean;
+  /**
+   * Whether the command's words so far are only variables set, the shell's
+   * words that begin a command, and its `time` or `time -p`, after which bash
+   * reads an array's subscript.
+   */
+  settingsOnly: boolean;
 }
 
 function frameAt(end: string, from: number, closeAt: number, limit: number): Frame {
@@ -938,6 +946,8 @@ function frameAt(end: string, from: number, closeAt: number, limit: number): Fra
     limit,
     redirected: false,
     timeWord: true,
+    afterTime: false,
+    settingsOnly: true,
   };
 }
 
@@ -1202,9 +1212,9 @@ function zshPastPart(
  * and an array's subscript where a variable is set, after the shell's
  * `time` too and before any redirection, as in `A[1<<2]=7`, is part of its
  * word up to its `]`; a `${ }` ends at the `}` bash ends it at, past a
- * quoted one; an unclosed quote runs to the end; and the variables set before a command,
- * `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause
- * and a group's braces are passed over. A line with a `${ }`, arithmetic or
+ * quoted one; an unclosed quote runs to the end; and the variables set
+ * before a command, `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that
+ * begins a clause and a group's braces are passed over. A line with a `${ }`, arithmetic or
  * a subscript, or a `$( )` that bash ends where this reading would not,
  * which zsh may read otherwise than bash, is read again as zsh reads it,
  * and the commands of both readings are kept (`zshPastPart`). A word with
@@ -1286,6 +1296,15 @@ function readAs(command: string, shell: Shell): Reading {
     frame.word = undefined;
     frame.wordAgain = "";
   };
+  /** Keeps what the command's words so far say of a subscript after them (`settingsOnly`). */
+  const passWord = (word: string) => {
+    if (!frame.settingsOnly) return;
+    if (word === "time" && frame.timeWord) frame.afterTime = true;
+    else if (word === "-p" && frame.afterTime) frame.afterTime = false;
+    else if (SETTING.test(word) || WORDS_BEFORE_A_COMMAND.includes(word)) frame.afterTime = false;
+    else frame.settingsOnly = false;
+    frame.timeWord = WORDS_BEFORE_TIME.includes(word);
+  };
   const endWord = () => {
     const { word, wordAgain, next } = frame;
     if (word === undefined) return;
@@ -1294,6 +1313,7 @@ function readAs(command: string, shell: Shell): Reading {
     if (next === "word") {
       frame.words.push(word);
       frame.again.push(wordAgain);
+      passWord(word);
     } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs", frame });
   };
   /** Ends the command being read, and says whether a `time` that begins the next is the shell's own word. */
@@ -1302,6 +1322,8 @@ function readAs(command: string, shell: Shell): Reading {
     frame.next = "word";
     frame.redirected = false;
     frame.timeWord = timeWord;
+    frame.afterTime = false;
+    frame.settingsOnly = true;
     const words: string[] = [];
     const again: string[] = [];
     for (const [index, word] of frame.words.entries()) {
@@ -1400,17 +1422,7 @@ function readAs(command: string, shell: Shell): Reading {
     const start = at - word.length;
     if (!NAME.test(word) || command.slice(start, at) !== word) return false;
     if (start > 0 && !WORD_END.test(command[start - 1] as string)) return false;
-    // Before it, only variables set, the shell's words that begin a command, and its `time` or `time -p`.
-    let timeWord = frame.timeWord;
-    let afterTime = false;
-    for (const before of frame.words) {
-      if (before === "time" && timeWord) afterTime = true;
-      else if (before === "-p" && afterTime) afterTime = false;
-      else if (SETTING.test(before) || WORDS_BEFORE_A_COMMAND.includes(before)) afterTime = false;
-      else return false;
-      timeWord = WORDS_BEFORE_TIME.includes(before);
-    }
-    return true;
+    return frame.settingsOnly;
   };
   /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
   const plainQuote = () => shell === "zsh" && inArithmetic();
@@ -1450,8 +1462,8 @@ function readAs(command: string, shell: Shell): Reading {
    */
   const closeAtLimit = () => {
     const { limit } = frame;
-    const ends = frame.closeAt === limit && at === limit && at >= frame.wordTo;
-    if (!ends || frame.open > 0 || frame.quoted) zshMayDiffer = true;
+    const clean = frame.closeAt === limit && at === limit && at >= frame.wordTo;
+    if (!clean || frame.open > 0 || frame.quoted) zshMayDiffer = true;
     while (frame.closeAt !== limit) close(limit);
     close(limit + 1);
     at = limit + 1;
