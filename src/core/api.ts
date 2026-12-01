@@ -23,7 +23,7 @@ export interface HealthResponse {
   version: string;
 }
 
-/** `GET /api/events?since=<epoch ms>`: newest first, at most `MAX_EVENTS_PER_RESPONSE`. */
+/** `GET /api/events?since=<epoch ms>&after=<event id>`: newest first, at most `MAX_EVENTS_PER_RESPONSE`. */
 export interface EventsResponse {
   events: SessionEvent[];
 }

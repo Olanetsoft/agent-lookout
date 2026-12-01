@@ -504,7 +504,9 @@ export function createApiHandler(options: ApiHandlerOptions): ApiHandler {
           fail(res, 400, "since must be a time in milliseconds, for example 1700000000000.");
           return;
         }
-        send(res, 200, { events: events.list({ since }) } satisfies EventsResponse);
+        // Any id is read: one no event has leaves since to decide.
+        const after = url.searchParams.get("after") || undefined;
+        send(res, 200, { events: events.list({ since, after }) } satisfies EventsResponse);
         return;
       }
       case "/api/email": {
