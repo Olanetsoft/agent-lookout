@@ -354,7 +354,9 @@ describe("createCollector", () => {
       expect(snapshot.sessions).toHaveLength(onMac ? 0 : 1);
       const card = snapshot.sources.find((source) => source.id === "status-files");
       expect(card?.watching?.find(({ label }) => label === "Process check")?.value).toBe(
-        onMac ? "ps -o pid=,lstart= -p <pids>" : "signal 0 alone, every 2 seconds",
+        onMac
+          ? "ps -o pid=,stat=,lstart= -p <pids>"
+          : "signal 0, then the state in /proc/<pid>/stat, every 2 seconds",
       );
     },
   );
@@ -388,14 +390,22 @@ describe("createCollector", () => {
         { label: "Files skipped", value: "0" },
         ...(process.platform === "darwin"
           ? [
-              { label: "Process check", value: "ps -o pid=,lstart= -p <pids>" },
+              { label: "Process check", value: "ps -o pid=,stat=,lstart= -p <pids>" },
               {
                 label: "Process check run",
                 value:
                   "every 30 seconds while a file's process runs, and sooner when another appears",
               },
             ]
-          : [{ label: "Process check", value: "signal 0 alone, every 2 seconds" }]),
+          : [
+              {
+                label: "Process check",
+                value:
+                  process.platform === "linux"
+                    ? "signal 0, then the state in /proc/<pid>/stat, every 2 seconds"
+                    : "signal 0 alone, every 2 seconds",
+              },
+            ]),
       ],
     });
     // It needs the person, so it is listed first, ahead of every Codex session.
