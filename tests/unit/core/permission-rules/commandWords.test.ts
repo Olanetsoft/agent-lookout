@@ -469,6 +469,21 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("zsh passes over a comment and a here-document's lines in a $( ) inside ${ } or arithmetic", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      ": ${B:-$(: # \"\n)}; FOO='a b' git push --force",
+      "echo \"${B:-$(: <<EOF\nit's\nEOF\n)}\"; FOO='a b' git push --force",
+      "(( ${B:-$(: # `\n)} )); FOO='a b' git push --force",
+      ": ${B:-$(: # '\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$(:;# '\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$(: <<-'E'\n\tit's\n\tE\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$( (: <<E) \nit's\nE\n)}; FOO='a b' git push --force; : '}'",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
     for (const command of [
       'echo "${B:-it\'s}"; FOO="a b" git push --force',

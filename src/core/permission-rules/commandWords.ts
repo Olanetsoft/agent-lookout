@@ -1138,15 +1138,60 @@ function zshPart(end: string, plainQuotes: boolean, math = false): ZshKind {
   return { end, plainQuotes, math };
 }
 
+/** A here-document begun in a `$( )` that zsh reads: the word it ends at, whether its tabs are taken out, and how its lines join. */
+interface ZshHere {
+  end: string;
+  tabs: boolean;
+  joins: Joins;
+}
+
 /** A part of a line that `zshPastPart` is inside: its kind, where its text begins, and the `case` commands open in it. */
 interface ZshPart extends ZshKind {
   from: number;
   /** In a `$( )`, the `case` commands open in it, in which a `)` ends a pattern. */
   cases: number;
+  /** In a `$( )`, and a `( )` inside one, the here-documents begun in it whose lines begin at its next line break. */
+  heres: ZshHere[];
 }
 
 /** What ends a word, for a `case` or an `esac` in a `$( )`. */
 const WORD_END = /[\s;&|()<>]/u;
+
+/**
+ * The here-document whose `<<` is just before `at` in a `$( )` that zsh
+ * reads, with the word it ends at, its quotes and backslashes taken out,
+ * and where that word ends, or undefined when no word follows.
+ */
+function zshHereAt(
+  command: string,
+  at: number,
+  limit: number,
+): { here: ZshHere; to: number } | undefined {
+  const tabs = command[at] === "-";
+  let to = tabs ? at + 1 : at;
+  while (command[to] === " " || command[to] === "\t") to += 1;
+  let end = "";
+  let quoted = false;
+  while (to < limit && !WORD_END.test(command[to] as string)) {
+    const char = command[to] as string;
+    if (char === "\\") {
+      end += command[to + 1] ?? "";
+      quoted = true;
+      to += 2;
+    } else if (char === "'" || char === '"') {
+      const close = command.indexOf(char, to + 1);
+      const stop = close === -1 || close >= limit ? limit : close;
+      end += command.slice(to + 1, stop);
+      quoted = true;
+      to = stop + 1;
+    } else {
+      end += char;
+      to += 1;
+    }
+  }
+  if (end === "" && !quoted) return undefined;
+  return { here: { end, tabs, joins: quoted ? "none" : "odd" }, to: Math.min(to, limit) };
+}
 
 /** The shell's words after which a command begins, so a `case` after one begins a `case` command. */
 const WORDS_BEFORE_A_CASE: readonly string[] = WORDS_BEFORE_A_COMMAND.filter(
@@ -1182,7 +1227,8 @@ function caseAt(command: string, at: number, part: ZshPart): number {
  * `$'` are plain characters, and in arithmetic a double quote too. A `${ }`
  * holds its own `)`, and elsewhere a `{` in it opens a pair of braces that
  * its next `}` ends, as in `${B:-{}x}`. A `$( )` is passed over whole, with
- * its quotes, its parentheses and the patterns of a `case` in it.
+ * its quotes, its parentheses, the patterns of a `case` in it, its comments,
+ * which a `#` at the start of a word begins, and its here-documents' lines.
  */
 function zshPastPart(
   command: string,
@@ -1196,14 +1242,18 @@ function zshPastPart(
   const parts: ZshPart[] = [];
   let at = from;
   /** Enters a part whose text begins at `at`, or goes past it where its end is known: false when that is not before `limit`. */
-  const enter = (kind: ZshKind): boolean => {
-    const part = { ...kind, from: at, cases: 0 };
+  const enter = (kind: ZshKind | ZshPart): boolean => {
+    // A `( )` inside a `$( )` shares its here-documents.
+    const part: ZshPart = { heres: [], ...kind, from: at, cases: 0 };
     const to = knownEnd(ends, keyOf(part), limit);
     if (to === undefined) parts.push(part);
     else if (to === -1) return false;
     else at = to;
     return true;
   };
+  /** Whether a `#` at `hash` begins a word of `part`, where zsh reads it as a comment. */
+  const startsWord = (hash: number, part: ZshPart) =>
+    hash === part.from || WORD_END.test(command[hash - 1] as string);
   let going = enter(first);
   while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as ZshPart;
@@ -1216,7 +1266,29 @@ function zshPastPart(
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
-    else if (char === "`") going = enter(zshPart("`", false));
+    else if (part.end === ")" && !part.math && char === "#" && startsWord(at - 1, part)) {
+      const lineEnd = command.indexOf("\n", at);
+      at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
+    } else if (part.end === ")" && !part.math && char === "<" && next === "<") {
+      // `<<<` is a here-string, and `<<` or `<<-` begins a here-document.
+      const begun = command[at + 1] === "<" ? undefined : zshHereAt(command, at + 1, limit);
+      if (begun === undefined) at += 1;
+      else {
+        part.heres.push(begun.here);
+        at = begun.to;
+      }
+    } else if (part.end === ")" && !part.math && char === "\n" && part.heres.length > 0) {
+      for (const here of part.heres) {
+        let ended = false;
+        while (at < limit && !ended) {
+          const line = lineFrom(command, at, here.joins);
+          ended = (here.tabs ? line.text.replace(/^\t+/, "") : line.text) === here.end;
+          at = line.end === -1 ? limit : line.end + 1;
+        }
+      }
+      part.heres.length = 0;
+      at = Math.min(at, limit);
+    } else if (char === "`") going = enter(zshPart("`", false));
     else if (char === "$" && next === "{") {
       at += 1;
       going = enter(zshPart("}", part.plainQuotes));
