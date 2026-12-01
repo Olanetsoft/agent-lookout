@@ -1243,6 +1243,37 @@ describe("sessionChanges: what happened to each session", () => {
       );
       expect(said(sessionChanges(first, without).changes)).toEqual([]);
     });
+
+    test("parts it no longer names are kept for as many sessions as one machine lists, the least lately read let go first", () => {
+      const PER_PART = 20_000;
+      /** An answer that names one Hermes Agent part there, with its first `count` sessions. */
+      function part(index: number, count = PER_PART): SessionsSnapshot {
+        const start = `remote:devbox:hermes-agent:p${index}/`;
+        const there: SourceHealth = {
+          ...source("remote:devbox"),
+          basis: "api",
+          parts: { [start]: "database" },
+        };
+        const sessions = Array.from({ length: count }, (_, n) => ({
+          ...working(`${start}${n}`),
+          source: "remote:devbox" as SourceId,
+        }));
+        return snapshot(sessions, [there]);
+      }
+      let memory = EMPTY_CHANGE_MEMORY;
+      for (let index = 0; index < 6; index += 1) {
+        const result = sessionChanges(memory, part(index));
+        expect(result.changes).toEqual([]);
+        memory = result.memory;
+      }
+      const held = [...(memory.seen.get("remote:devbox")?.values() ?? [])];
+      // The part named now, and the two named before it.
+      expect(held.reduce((total, sessions) => total + sessions.size, 0)).toBe(3 * PER_PART);
+      // One let go is a baseline again: what left it meanwhile is not told to have ended.
+      expect(sessionChanges(memory, part(0, PER_PART / 2)).changes).toEqual([]);
+      // One kept is compared with what it last listed.
+      expect(sessionChanges(memory, part(3, PER_PART / 2)).changes).toHaveLength(PER_PART / 2);
+    });
   });
 
   describe("a source read in more than one way", () => {

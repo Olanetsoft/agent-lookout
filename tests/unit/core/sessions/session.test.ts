@@ -6,10 +6,13 @@ import {
   isRemoteSource,
   keptUnread,
   machineInId,
+  MAX_KEPT_ASIDE,
+  MAX_REMOTE_SESSIONS,
   nameOnMachine,
   readWays,
   remoteSourceId,
   surfaceLabel,
+  waysToLetGo,
   withoutWaitingText,
   type HistoryPoint,
   type SessionEvent,
@@ -258,7 +261,35 @@ test("what an answer says nothing of stays as it was last seen: what it does not
   ]);
   expect(keptUnread({ notRead: [] }, remembered, listed)).toEqual([]);
   expect(keptUnread({}, remembered, listed)).toEqual([]);
-  // A machine that lists new sessions of a part it does not read cannot fill the memory.
-  const many = Array.from({ length: 700 }, (_, index) => [`next-agent:${index}`, index] as const);
-  expect(keptUnread({ notRead: ["next-agent:"] }, many, listed)).toEqual(many.slice(0, 500));
+  // A machine that lists new sessions of a part it does not read cannot fill the memory:
+  // no more are kept than a machine can list.
+  const many = Array.from(
+    { length: MAX_REMOTE_SESSIONS + 200 },
+    (_, index) => [`next-agent:${index}`, index] as const,
+  );
+  expect(keptUnread({ notRead: ["next-agent:"] }, many, listed)).toEqual(
+    many.slice(0, MAX_REMOTE_SESSIONS),
+  );
+});
+
+test("the ways not read now keep their last answers for as many sessions as one machine lists, the least lately read let go first", () => {
+  expect(MAX_KEPT_ASIDE).toBe(MAX_REMOTE_SESSIONS);
+  // In the order they were last read, each with its sessions, and each counting one more.
+  const kept = [
+    ["oldest", 1],
+    ["older", MAX_KEPT_ASIDE - 4],
+    ["now", 10],
+    ["lately", 1],
+  ] as const;
+  expect(waysToLetGo(kept, ["now"])).toEqual(["oldest"]);
+  expect(waysToLetGo(kept, ["now", "oldest"])).toEqual([]);
+  // The ways read now are never let go, however many sessions they hold.
+  expect(waysToLetGo([["now", MAX_KEPT_ASIDE * 2]], ["now"])).toEqual([]);
+  expect(waysToLetGo([["gone", MAX_KEPT_ASIDE]], [])).toEqual(["gone"]);
+  // Ways with no sessions cannot pile up for good either.
+  const empty = Array.from(
+    { length: MAX_KEPT_ASIDE + 2 },
+    (_, index) => [`p${index}/`, 0] as const,
+  );
+  expect(waysToLetGo(empty, [])).toEqual(["p0/", "p1/"]);
 });

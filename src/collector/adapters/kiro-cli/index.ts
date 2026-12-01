@@ -32,7 +32,13 @@ import { createHeaderReader, type KiroHeader } from "./headers.ts";
 import { createLineLog } from "./lineLog.ts";
 import { createLockReader, livenessOf, type LockLook, type LockProcess } from "./locks.ts";
 import { V2_READING, V3_READING } from "./rows.ts";
-import { isRealFolder, readStores, SESSIONS_DIR, type SessionPlace } from "./stores.ts";
+import {
+  createStoreReader,
+  folderInfo,
+  sameFolder,
+  SESSIONS_DIR,
+  type SessionPlace,
+} from "./stores.ts";
 import { kiroCliSession, SOURCE_ID } from "./toSession.ts";
 
 /** The variable that names Kiro's folder, for Agent Lookout alone. */
@@ -49,10 +55,26 @@ export const RECHECK_MS = 60_000;
 
 /**
  * How often every session is looked up in full, for one last written over a
- * day ago that was opened again. Every poll looks for each one's lock, and in
- * the V2 store only lists the folder for it.
+ * day ago that was opened again. Between sweeps the V2 store's listing names
+ * each lock, and a V3 session's folder is looked up as `NEWEST_EACH_POLL` and
+ * `IN_TURN_EACH_POLL` say.
  */
 export const SWEEP_MS = 60_000;
+
+/**
+ * Between sweeps, how many settled V3 sessions, those written last as the
+ * last sweep found them, have their folder looked up on every poll. Taking or
+ * letting go of a lock moves the folder's modified time, and the lock is
+ * looked for only when the folder's modified time or identity changed.
+ */
+export const NEWEST_EACH_POLL = 200;
+
+/**
+ * Between sweeps, how many of the other settled V3 sessions have their folder
+ * looked up on each poll, in turn, so a poll's cost does not grow with every
+ * session Kiro keeps.
+ */
+export const IN_TURN_EACH_POLL = 200;
 
 /** The way this adapter reads, named for the poller. */
 export const BASIS = "files";
@@ -237,6 +259,10 @@ export interface KiroCliAdapterOptions {
   recheckMs?: number;
   /** How often every session is looked up in full. Defaults to a minute. */
   sweepMs?: number;
+  /** How many settled V3 sessions written last are looked at on every poll. Defaults to 200. */
+  newestEachPoll?: number;
+  /** How many other settled V3 sessions are looked at on each poll, in turn. Defaults to 200. */
+  inTurnEachPoll?: number;
   /** Reads when processes started, on a Mac. Defaults to asking `ps`. */
   readProcessStarts?: ReadProcessStarts;
 }
@@ -252,6 +278,14 @@ interface Found {
   look: LockLook;
   /** Whether its header or its log was written in the last day. */
   recent: boolean;
+}
+
+/** A session last found with no lock, written over a day ago and not seen open in it. */
+interface Settled {
+  /** What `lstat` said of a V3 session's folder before its lock was looked for. */
+  folder?: FileInfo;
+  /** When its header or log was last written, as last looked up. */
+  writtenAt: number;
 }
 
 /** What tells one lock's process from another's, for `ruledOut`. */
@@ -287,12 +321,14 @@ function processCheckFacts(asksPs: boolean, pollIntervalMs: number): SourceFact[
  * its log for the newest turn (`lineLog.ts`, `rows.ts`).
  *
  * Kiro keeps every session it ran, so a poll looks up in full only the
- * sessions written in the last day, those with a lock and those it shows. For
- * every other session it looks only for a lock, with an `lstat` of its folder
- * and of its lock in V3 and none in V2, whose folder's listing names each
- * lock, and it looks each one up in full once a minute. A session is listed
- * while it is open or not known to be closed, and for a day after it was last
- * written or last seen open.
+ * sessions written in the last day, those with a lock and those it shows, and
+ * every other once a minute. In between, a V2 session's lock is found in its
+ * folder's listing. A V3 session's folder is looked up with one `lstat`, on
+ * every poll for the 200 written last and 200 more in turn, and its lock only
+ * when the folder's modified time or identity changed, as taking a lock moves
+ * its modified time. So an old session opened again shows within a minute. A
+ * session is listed while it is open or not known to be closed, and for a day
+ * after it was last written or last seen open.
  *
  * A lock is open when signal 0 finds its process, which sends nothing, it was
  * taken since the computer started and, on a Mac, `ps` says its process started
@@ -318,6 +354,8 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const recheckMs = options.recheckMs ?? RECHECK_MS;
   const sweepMs = options.sweepMs ?? SWEEP_MS;
+  const newestEachPoll = options.newestEachPoll ?? NEWEST_EACH_POLL;
+  const inTurnEachPoll = options.inTurnEachPoll ?? IN_TURN_EACH_POLL;
   const asksPs = platform === "darwin";
   const processCheck = asksPs ? createRecordProcessCheck(options.readProcessStarts, now) : null;
 
@@ -325,6 +363,7 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
   const homeName = tildify(home, homeDir);
   const sessionsDir = path.join(home, SESSIONS_DIR);
   const sessionsName = tildify(sessionsDir, homeDir);
+  const stores = createStoreReader(sessionsDir, io);
   const headers = createHeaderReader(io, platform);
   const locks = createLockReader(io);
   const v3Logs = createLineLog(io, V3_READING);
@@ -336,7 +375,13 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
   /** When every session was last looked up in full. */
   let sweptAt: number | null = null;
   /** The sessions last found with no lock, written over a day ago and not seen open in it. */
-  let settled = new Set<string>();
+  let settled = new Map<string, Settled>();
+  /** The settled V3 sessions looked at on every poll between sweeps: the newest at the last sweep, and any settled since. */
+  let everyPoll = new Set<string>();
+  /** The other settled V3 sessions at the last sweep, looked at `inTurnEachPoll` at a time. */
+  let inTurn: string[] = [];
+  /** Where in `inTurn` the next poll starts. */
+  let turn = 0;
   /** The last poll that saw each session open, or not known to be closed, kept while it is listed. */
   let openSeen = new Map<string, number>();
   /**
@@ -430,11 +475,38 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
     return since < 0 || since >= sweepMs;
   }
 
+  /** The settled V3 sessions whose folder this poll looks up, between sweeps: the newest, and the next share of the rest. */
+  function settledToLook(): Set<string> {
+    const ids = new Set(everyPoll);
+    const share = Math.min(inTurnEachPoll, inTurn.length);
+    for (let index = 0; index < share; index += 1) {
+      const id = inTurn[(turn + index) % inTurn.length];
+      if (id !== undefined) ids.add(id);
+    }
+    turn = inTurn.length === 0 ? 0 : (turn + share) % inTurn.length;
+    return ids;
+  }
+
+  /** After a sweep, the settled V3 sessions written last are looked at every poll, and the rest in turn. */
+  function rankSettled(): void {
+    const ranked = [...settled]
+      .filter(([, one]) => one.folder !== undefined)
+      .sort(([a, one], [b, other]) => other.writtenAt - one.writtenAt || (a < b ? -1 : 1))
+      .map(([id]) => id);
+    everyPoll = new Set(ranked.slice(0, newestEachPoll));
+    inTurn = ranked.slice(newestEachPoll);
+    turn = 0;
+  }
+
   function forgetAll(): void {
-    settled = new Set();
+    settled = new Map();
+    everyPoll = new Set();
+    inTurn = [];
+    turn = 0;
     openSeen = new Map();
     ruledOut = new Set();
     sweptAt = null;
+    stores.forget();
     const none = new Set<string>();
     headers.keepOnly(none);
     locks.keepOnly(none);
@@ -452,8 +524,9 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
       if (since >= 0 && since < recheckMs) return notFound(checkedAt);
     }
 
-    const stores = await readStores(sessionsDir, io);
-    if (stores.state === "unreadable") {
+    const sweep = sweepDue(checkedAt);
+    const listed = await stores.read(sweep);
+    if (listed.state === "unreadable") {
       return result(
         "error",
         `Kiro CLI sessions could not be read: ${sessionsName} could not be listed, or a link or something other than a folder is at its name.${passedOverNote}`,
@@ -461,7 +534,7 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
         checkedAt,
       );
     }
-    if (stores.state === "missing") {
+    if (listed.state === "missing") {
       forgetAll();
       if (!(await homeIsThere())) {
         if (named) {
@@ -485,32 +558,50 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
     }
     absentAt = null;
 
-    const sweep = sweepDue(checkedAt);
     if (sweep) sweptAt = checkedAt;
-    const stillSettled = new Set<string>();
+    const lookNow = sweep ? null : settledToLook();
+    const stillSettled = new Map<string, Settled>();
+    const settledSince: string[] = [];
     const found: Found[] = [];
     const looked = new Set<string>();
     let tooLarge = false;
 
-    for (const place of stores.places) {
+    for (const place of listed.places) {
       const { id } = place;
-      // A V3 session's folder must be a real folder before anything in it is looked at.
-      if (place.folder !== undefined && !(await isRealFolder(place.folder, io))) continue;
+      const was = settled.get(id);
       let look: LockLook | null = null;
-      if (settled.has(id) && !sweep) {
+      let folder: FileInfo | null = null;
+      if (was !== undefined && lookNow !== null) {
         // Only a lock brings a settled session back before the next sweep.
         if (place.store === "v2") {
           if (!place.lockListed) {
-            stillSettled.add(id);
+            stillSettled.set(id, was);
             continue;
           }
         } else {
+          if (!lookNow.has(id)) {
+            stillSettled.set(id, was);
+            continue;
+          }
+          // A V3 session's folder must be a real folder before anything in it is looked at.
+          folder = place.folder === undefined ? null : await folderInfo(place.folder, io);
+          if (folder === null) continue;
+          // Taking or letting go of a lock moves the folder's time: until its
+          // modified time or identity changes, nothing in it is looked at.
+          if (was.folder !== undefined && sameFolder(was.folder, folder)) {
+            stillSettled.set(id, was);
+            continue;
+          }
           look = await locks.look(place.lock, false);
           if (look.state === "none") {
-            stillSettled.add(id);
+            stillSettled.set(id, { ...was, folder });
             continue;
           }
         }
+      }
+      if (place.folder !== undefined && folder === null) {
+        folder = await folderInfo(place.folder, io);
+        if (folder === null) continue;
       }
       const headerInfo = await lookUp(place.header);
       if (headerInfo === null) continue;
@@ -526,7 +617,8 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
       if (!recent && !seenRecently) {
         look ??= await locks.look(place.lock, folderIsNoLock);
         if (look.state === "none") {
-          stillSettled.add(id);
+          stillSettled.set(id, { ...(folder === null ? {} : { folder }), writtenAt: newest });
+          if (was === undefined && folder !== null) settledSince.push(id);
           continue;
         }
       }
@@ -621,6 +713,9 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
     }
 
     settled = stillSettled;
+    if (sweep) rankSettled();
+    // One settled since the sweep was written later than any it ranked.
+    else for (const id of settledSince) everyPoll.add(id);
     openSeen = stillSeen;
     headers.keepOnly(looked);
     locks.keepOnly(looked);
@@ -629,7 +724,7 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
 
     let detail = `Sessions are read from the files Kiro CLI saves in ${homeName}, since it offers no list of its sessions for other programs. ${alwaysNotes}`;
     if (tooLarge) detail += ` ${TOO_LARGE_NOTE}`;
-    if (stores.partial) detail += ` ${PARTIAL_NOTE}`;
+    if (listed.partial) detail += ` ${PARTIAL_NOTE}`;
     return result("ok", detail, every(pollIntervalMs), checkedAt, sessions);
   }
 

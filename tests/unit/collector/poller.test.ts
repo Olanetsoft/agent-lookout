@@ -1,17 +1,20 @@
+import v8 from "node:v8";
+import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { Adapter, AdapterResult } from "@collector/adapters/adapter";
 import { createEventStore } from "@collector/eventStore";
 import { createHistoryStore } from "@collector/historyStore";
 import { createPoller, POLL_DEADLINE_MS, POLL_INTERVAL_MS } from "@collector/poller";
-import type {
-  Session,
-  SessionEvent,
-  SessionsSnapshot,
-  SessionStatus,
-  SourceHealth,
-  SourceId,
-  SourceState,
+import {
+  MAX_REMOTE_SESSIONS,
+  type Session,
+  type SessionEvent,
+  type SessionsSnapshot,
+  type SessionStatus,
+  type SourceHealth,
+  type SourceId,
+  type SourceState,
 } from "@core/sessions/session";
 import { DEFAULT_TIME_RULES, type TimeRules } from "@core/time-rules/timeRules";
 import type { WaitSighting } from "@core/waits/waitSightings";
@@ -19,6 +22,15 @@ import { isSighting, unendedWaits, waitTotals, type WaitMark } from "@core/waits
 import { makeSession } from "@tests/fixtures/session";
 
 const T0 = 1_700_000_000_000;
+
+const MIB = 1024 * 1024;
+
+/** How much is in use once all that can go has gone. */
+function heldBytes() {
+  v8.setFlagsFromString("--expose-gc");
+  (vm.runInNewContext("gc") as () => void)();
+  return process.memoryUsage().heapUsed;
+}
 
 function health(state: SourceState = "ok", detail?: string): SourceHealth {
   return { id: "claude-code", label: "Claude Code", state, detail, checkedAt: Date.now() };
@@ -899,6 +911,74 @@ describe("events of a source read in parts that can each fail alone", () => {
       ["demo-b", "appeared", undefined, "working"],
       ["demo-b", "ended", "working", undefined],
     ]);
+  });
+
+  test("the parts left out keep their last answers for as many sessions as another machine gives, the least lately read let go first", async () => {
+    const MANY = "hermes-agent:many/";
+    const many = Array.from({ length: MAX_REMOTE_SESSIONS - 3 }, (_, index) =>
+      makeSession({ id: `${MANY}${index}`, source: "hermes-agent", status: "idle" }),
+    );
+    const { poller, events } = setUp(
+      partsAdapter(
+        [[own, coder], both],
+        [[coder, ...many], { [CODER]: "database", [MANY]: "database" }],
+        // With every part left out, they hold one session past the most.
+        [[], {}],
+        [
+          [
+            { ...own, status: "working" },
+            { ...coder, status: "needs-you" },
+          ],
+          both,
+        ],
+      ),
+    );
+    for (let poll = 0; poll < 4; poll += 1) {
+      vi.setSystemTime(T0 + poll * 2_000);
+      await poller.pollOnce();
+    }
+    // The default profile's answer, the oldest, was let go, so its next read is a baseline.
+    expect(told(events)).toEqual([["demo-b", "status-changed", "working", "needs-you"]]);
+  });
+
+  test("a source that names a new part on every poll is held in memory that does not grow", async () => {
+    const PER_POLL = 20_000;
+    let named = 0;
+    const adapter: Adapter = {
+      id: "hermes-agent",
+      label: "Hermes Agent",
+      lookingIn: "Looking for sessions in a test.",
+      poll: async () => {
+        named += 1;
+        const part = `hermes-agent:p${named}/`;
+        return {
+          health: {
+            id: "hermes-agent",
+            label: "Hermes Agent",
+            state: "ok",
+            checkedAt: Date.now(),
+            parts: { [part]: "database" },
+          },
+          sessions: Array.from({ length: PER_POLL }, (_, index) =>
+            makeSession({ id: `${part}${index}`, source: "hermes-agent", status: "idle" }),
+          ),
+          basis: "database",
+        };
+      },
+    };
+    const { poller, events } = setUp(adapter);
+    const pollTimes = async (count: number) => {
+      for (let poll = 0; poll < count; poll += 1) {
+        vi.setSystemTime(T0 + named * 2_000);
+        await poller.pollOnce();
+      }
+    };
+    // By then the parts left out hold more sessions than are kept.
+    await pollTimes(4);
+    const before = heldBytes();
+    await pollTimes(16);
+    expect(heldBytes() - before).toBeLessThan(8 * MIB);
+    expect(events.list()).toEqual([]);
   });
 });
 

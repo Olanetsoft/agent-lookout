@@ -131,6 +131,24 @@ describe("a machine's card", () => {
     );
   });
 
+  test("connected to a machine that lists more sessions than are taken: says how many of how many are shown", async () => {
+    const adapter = createRemoteAdapter({
+      remote: REMOTE,
+      version: "0.2.3",
+      tunnel: { state: () => RUNNING, connected: () => {} },
+      read: async () => ({ kind: "read", version: REMOTE_VERSION, snapshot: snapshotThere() }),
+      now: () => NOW,
+      answerWaitMs: 50,
+      maxSessions: 1,
+    });
+    const { health, sessions } = await adapter.poll();
+    expect(sessions).toHaveLength(1);
+    expect(health.detail).toBe(
+      "Sessions are read from Agent Lookout 0.2.3 on devbox, through ssh to dev@devbox.local. Jump, Stop, Allow and Deny act on this computer only. Only the first 1 of the 2 sessions on devbox are shown.",
+    );
+    expect(health.notRead).toEqual(["remote:devbox:codex:", "remote:devbox:status-files:"]);
+  });
+
   test("connecting: searching while ssh signs in the first time", async () => {
     const { adapter, connected } = setUp({ kind: "closed" });
     const result = await adapter.poll();
@@ -574,7 +592,7 @@ describe("the way a machine is read", () => {
    * The real poller and the real comparison that notices are made from, on a
    * machine that sends what `there` holds, and what each poll told and logged.
    */
-  function watched(first: SessionsSnapshot) {
+  function watched(first: SessionsSnapshot, maxSessions?: number) {
     let clock = NOW;
     let snapshot = first;
     const adapter = createRemoteAdapter({
@@ -584,6 +602,7 @@ describe("the way a machine is read", () => {
       read: async () => ({ kind: "read", version: REMOTE_VERSION, snapshot }),
       now: () => clock,
       answerWaitMs: 50,
+      maxSessions,
     });
     const events = createEventStore();
     const poller = createPoller({
@@ -655,6 +674,23 @@ describe("the way a machine is read", () => {
     // Nothing finished, and nothing started again.
     expect(machine.notices).toEqual([]);
     expect(machine.changes()).toEqual([]);
+  });
+
+  test("a session past the most taken is not logged or told as ended as the order there moves, and one that has gone is once none is cut", async () => {
+    const idle = (ids: string[]) => ids.map((id): [string, SessionStatus] => [id, "idle"]);
+    const machine = watched(opencodeThere("database", idle(["ses_a", "ses_b", "ses_c"])), 2);
+    await machine.poll();
+    // ses_c starts working there, and goes before ses_b, which is left out.
+    await machine.poll(
+      opencodeThere("database", [["ses_c", "working"], ...idle(["ses_a", "ses_b"])]),
+    );
+    await machine.poll(opencodeThere("database", idle(["ses_a", "ses_b", "ses_c"])));
+    expect(machine.changes()).toEqual(["appeared"]);
+    expect(machine.notices).toEqual([]);
+    // ses_c has gone there, and nothing is cut.
+    await machine.poll(opencodeThere("database", idle(["ses_a", "ses_b"])));
+    expect(machine.changes()).toEqual(["ended", "appeared"]);
+    expect(machine.notices).toEqual(["ended remote:devbox:opencode:ses_c"]);
   });
 
   test("each source there is compared apart, so one that switches there does not hide another's finish", async () => {

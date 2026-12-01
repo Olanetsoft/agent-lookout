@@ -758,7 +758,8 @@ export interface SourceHealth {
    * - Hermes Agent names each such profile, as `hermes-agent:<profile>/`.
    * - Crush names each such project, as `crush:<hash of its folder>/`.
    * - Another machine's source names each source there that did not answer,
-   *   as `remote:<name>:<source id>:`, and each part a source there that
+   *   or has a session past the most taken (`MAX_REMOTE_SESSIONS`), as
+   *   `remote:<name>:<source id>:`, and each part a source there that
    *   answered names in its own `notRead`, as `remote:<name>:<start there>`.
    */
   notRead?: string[];
@@ -818,8 +819,16 @@ export function readWays(source: Pick<SourceHealth, "basis" | "parts">): ReadWay
   };
 }
 
+/**
+ * The most sessions taken from another machine's answer: as many as the most
+ * of it read, 8 MiB, can hold at the fewest bytes this version writes a
+ * session in, 160 with the comma after it. So an answer this version gives is
+ * never cut, and the sources of what a cut leaves out are named not read.
+ */
+export const MAX_REMOTE_SESSIONS = 52_428;
+
 /** The most sessions read one way that are kept unread: as many as one machine lists. */
-const MAX_KEPT_UNREAD = 500;
+const MAX_KEPT_UNREAD = MAX_REMOTE_SESSIONS;
 
 /**
  * Of what was remembered of a source's sessions, by id, what an answer that
@@ -837,6 +846,36 @@ export function keptUnread<T>(
   return [...remembered]
     .filter(([id]) => !listed.has(id) && notRead.some((start) => id.startsWith(start)))
     .slice(0, MAX_KEPT_UNREAD);
+}
+
+/**
+ * The most sessions kept, all together, in the last answers of a source's
+ * ways of reading that a poll did not read: as many as one machine lists.
+ */
+export const MAX_KEPT_ASIDE = MAX_REMOTE_SESSIONS;
+
+/**
+ * Of the last answers kept of a source's ways of reading, in the order they
+ * were last read, the oldest first, with how many sessions each holds: the
+ * ways to let go, least lately read first, until those not read now hold
+ * `MAX_KEPT_ASIDE` sessions at most, each way counting as one more. A way let
+ * go is a baseline again when it is read. Without this, another machine that
+ * names a new part on every poll would have each part's sessions kept for good.
+ */
+export function waysToLetGo(
+  kept: Iterable<readonly [string, number]>,
+  reading: Iterable<string>,
+): string[] {
+  const read = new Set(reading);
+  const aside = [...kept].filter(([way]) => !read.has(way));
+  let held = aside.reduce((total, [, count]) => total + count + 1, 0);
+  const gone: string[] = [];
+  for (const [way, count] of aside) {
+    if (held <= MAX_KEPT_ASIDE) break;
+    gone.push(way);
+    held -= count + 1;
+  }
+  return gone;
 }
 
 export interface SessionsSnapshot {

@@ -78,7 +78,7 @@ A `.history` file, a `<uuid>/` folder and a `<uuid>.lock` that is a folder are p
 
 ## What it reads, and how
 
-- Every folder from `sessions/` down is looked up with `lstat` and must be a real folder, not a link. A file is opened without following a link at its name and only as an ordinary file.
+- Every folder from `sessions/` down is looked up with `lstat` and must be a real folder, not a link. `sessions/` and each bucket are listed again when their modified time moved, and once a minute. A file is opened without following a link at its name and only as an ordinary file.
 - A header is read whole, up to 4 MiB. Over that, its session is not shown and the card says so.
 - A lock is read whole, up to 4 KiB.
 - A log is read one complete line at a time and always in file order, never by the time a row gives: V3 row times are not in file order (atuin `session.rs:78`; collie's fixture). The first read goes back from the end, at most 8 MiB, to the newest line the status needs, and later reads take only the lines added. A line still being written, with no newline after it yet, is left for the next read.
@@ -87,7 +87,7 @@ A `.history` file, a `<uuid>/` folder and a `<uuid>.lock` that is a folder are p
 
 Of a V3 log, a line is parsed only when `"turn_`, `"pending_interaction"` or `"interaction_resolved"` appears in it, which now and then is a prompt or a tool's output that holds those words. Of a line parsed only `payload.type`, `timestamp`, `payload.toolCallId` and `payload.interactionType` are kept, and the rest is dropped with the parsed line. Every other line is passed over unparsed once it is seen to start with `{` and end with `}`. Of a V2 transcript each line read is parsed, and of it only `version`, `kind`, whether an `AssistantMessage` holds a block of kind `toolUse`, and a `Prompt`'s `data.meta.timestamp` are kept. No prompt, reply, question, command or tool's output is kept, copied or logged.
 
-A session is looked up in full on every poll while it was written in the last day, has a lock, or was seen open in the last day. Any other session is looked up only for its lock, with an `lstat` of its folder and of its `.lock` in V3, and in V2 from the listing of `cli/`, which names each lock, and is looked up in full once a minute. A session is listed while it is open or not known to be closed, and for a day after it was last written or last seen open.
+A session is looked up in full on every poll while it was written in the last day, has a lock, or was seen open in the last day, and any other once a minute. In between, a V2 session's lock is found in the listing of `cli/`, which names each lock. A V3 session's folder is looked up with one `lstat`, on every poll for the 200 written last and for 200 more in turn, and its `.lock` only when the folder's modified time or identity changed, as making or removing the lock moves the folder's modified time. So an old V3 session that is resumed can take up to a minute to show. A session is listed while it is open or not known to be closed, and for a day after it was last written or last seen open.
 
 ## The lock
 

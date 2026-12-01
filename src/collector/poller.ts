@@ -9,6 +9,7 @@ import {
   isStatusEvent,
   keptUnread,
   readWays,
+  waysToLetGo,
   withoutWaitingText,
   type ReadWays,
   type Session,
@@ -256,7 +257,9 @@ interface SourceMemory {
    * source that fails for one poll does not "end" every session and bring
    * them all back, and a source that falls back to another way of reading for
    * a while is, on its return, compared with what it last saw itself. They
-   * are kept without what a waiting session was asking.
+   * are kept without what a waiting session was asking, in the order they
+   * were last read, and those not read lately only up to `MAX_KEPT_ASIDE`
+   * sessions (`waysToLetGo`).
    */
   baselines: Map<string, Session[]>;
   /** What the event log has said about this source's sessions so far. */
@@ -269,6 +272,27 @@ interface SourceMemory {
    * first good poll's are, at the first poll that reads their part.
    */
   held: LastSeen[];
+}
+
+/**
+ * Lets go of the last answers of the ways not read on this poll that
+ * `waysToLetGo` names, and of what the log said of each of their sessions that
+ * no answer kept holds and no wait follows.
+ */
+function letGoOfOldWays(memory: SourceMemory, reading: readonly string[]): void {
+  const { baselines, reported, waits } = memory;
+  const counts = [...baselines].map(([way, sessions]) => [way, sessions.length] as const);
+  const gone = waysToLetGo(counts, reading).map((way) => {
+    const sessions = baselines.get(way) ?? [];
+    baselines.delete(way);
+    return sessions;
+  });
+  if (gone.length === 0) return;
+  const held = new Set<string>();
+  for (const sessions of baselines.values()) for (const session of sessions) held.add(session.id);
+  for (const sessions of gone) {
+    for (const { id } of sessions) if (!held.has(id) && !waits.has(id)) reported.delete(id);
+  }
 }
 
 /** Whether a session is of a part an answer did not read (`notRead`). */
@@ -734,9 +758,11 @@ export function createPoller(options: PollerOptions): Poller {
         );
         // What a waiting session is asking belongs to its wait. A baseline can
         // outlive the wait, while the source is read another way, so it is kept
-        // without it.
+        // without it. It goes last, as the one read most lately.
+        baselines.delete(way);
         baselines.set(way, [...sessions, ...kept].map(withoutWaitingText));
       }
+      letGoOfOldWays(remembered, ways.keys);
       for (const event of moves) {
         const wait = waits.get(event.sessionId);
         changes.push(withLastSeen(event, wait?.unseen ? wait.lastListed : undefined));

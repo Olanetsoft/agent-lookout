@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { lstat, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -12,6 +12,7 @@ import {
 import { createCollector } from "@collector/collector";
 import {
   BUCKET,
+  DAY,
   MINUTE,
   PRIVATE_WORDS,
   lockText,
@@ -119,6 +120,24 @@ describe("the Kiro CLI adapter, on real files", () => {
       expect(sessions[0]).toMatchObject({ status: "working", pid: process.pid, alive: true });
     },
   );
+
+  test("lists an old session opened again once taking its lock moves its folder's time", async () => {
+    const home = await tempDir();
+    const folder = await writeV3(home, V3, v3TurnStart());
+    const old = new Date(Date.now() - 2 * DAY);
+    for (const name of ["session.json", "messages.jsonl", ""]) {
+      await utimes(path.join(folder, name), old, old);
+    }
+    let clock = Date.now();
+    const adapter = adapterFor(home, { now: () => clock });
+    expect((await adapter.poll()).sessions).toEqual([]);
+    clock += 2_000;
+    expect((await adapter.poll()).sessions).toEqual([]);
+
+    await writeFile(path.join(folder, ".lock"), lockText(process.pid, lockedAt()));
+    clock += 2_000;
+    expect((await adapter.poll()).sessions.map((one) => one.id)).toEqual([`kiro-cli:${V3}`]);
+  });
 
   test.skipIf(process.platform === "win32")("follows no link to a session's folder", async () => {
     // Windows lets only an administrator, or Developer Mode, make a link.
