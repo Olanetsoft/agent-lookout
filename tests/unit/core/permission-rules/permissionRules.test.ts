@@ -435,7 +435,60 @@ describe("allow rules that could change the rules are refused when written", () 
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "npm edit lodash --editor=./x.sh" }),
     ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm install --git=./x.sh:*" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm rebuild --python=./x.sh" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run build --node-gyp=./x.js" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({
+        decision: "allow",
+        tool: "Bash",
+        command: "npm install --msbuild_path=./x.exe:*",
+      }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm rebuild --nodedir=./evil" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run rb -- -C ./evil" }),
+    ).toMatch(/runs another program/);
+    expect(ruleProblem({ decision: "allow", tool: "Bash", command: "npm test -c ./x.sh" })).toMatch(
+      /runs another program/,
+    );
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm install --dev:*" }),
+    ).toBeNull();
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run build --x=-- --pyth:*" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run build --- -C ./x" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm test --browser -- -c:*" }),
+    ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run build -- -c:*" }),
+    ).toBeNull();
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm run build --- -c:*" }),
+    ).toBeNull();
     expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
+    expect(
+      ruleProblem({
+        decision: "allow",
+        tool: "Bash",
+        command: "npm version patch --no-git-tag-version",
+      }),
+    ).toBeNull();
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm install --global:*" }),
+    ).toBeNull();
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "npm run amend -- --no-edit" }),
     ).toBeNull();
