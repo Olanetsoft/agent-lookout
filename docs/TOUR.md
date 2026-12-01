@@ -909,7 +909,7 @@ It has three commands:
 
 `status` and `mcp` only read the Agent Lookout that is already running. If none is running, they say so and how to start it.
 
-**Exit codes of `status`.** 0: nothing needs you on the computers that were read. 1: a session needs you. 2: not known. A machine that is switched off is no fault, so it does not make 2: the text names it after the counts and `--json` lists it in `notConnected`, and with nothing waiting the text begins `Nothing on this computer needs you`, in the hero's words (`src/core/sessions/unseenMachines.ts`). Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you". Until any agent has been read, nothing was counted, and the code is 2.
+**Exit codes of `status`.** 0: nothing needs you on the computers that were read. 1: a session needs you. 2: not known. Until any agent has been read, on this computer or on another machine, nothing was counted, and the code is 2. Once one has been, a machine that is switched off is no fault and does not make 2: the text names it after the counts and `--json` lists it in `notConnected`, and with nothing waiting the text begins `Nothing on this computer needs you`, in the hero's words (`src/core/sessions/unseenMachines.ts`). Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you".
 
 **Safe printing.** Session names are written by other programs. `terminalText` in `statusReport.ts` takes out escape sequences and control characters, so a name cannot move the cursor or set a window title. tmux reads `#` as formatting, so when `runByTmux` in `agentLookout.ts` sees tmux running the command, each `#` is doubled.
 
