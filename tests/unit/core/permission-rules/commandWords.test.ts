@@ -261,9 +261,15 @@ describe("every command in a line, read a second time as the shell reads it", ()
       "echo $( # \\\nFOO='a b' git push --force\n)",
       'echo $(;#\\\nFOO="a b" git push --force\n)',
       "echo \"$( : |# \\\nFOO='a b' git push --force\n)\"",
+      // In backticks with no end, no line is joined.
+      '((`# \\\nFOO="a b" git push --force\n\n\tE\n;E)',
     ]) {
       expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
+    // A # after a backslash and a line break, which bash takes out, follows what was before them.
+    expect(
+      shellCommandWords('$(: <<E\n$$[##\\\n# \\\nE); FOO="a b" git push --force\n'),
+    ).toContainEqual(["git", "push", "--force"]);
   });
 
   test("a here-document begun inside $( ), backticks or <( ) that close on its line takes no lines after it", () => {

@@ -1047,20 +1047,24 @@ function pastPart(
     else at = to;
     return true;
   };
+  /** Where the character after each backslash and line break taken out together is. */
+  const joined = new Set<number>();
   let going = enter(end, comments);
   while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as Part;
     const char = command[at] as string;
     const next = at + 1 < limit ? command[at + 1] : undefined;
-    const before = command[at - 1] ?? "";
     at += 1;
-    if (char === "\\") at += 1;
-    else if (char === part.end) {
+    if (char === "\\") {
+      if (command[at] === "\n") joined.add(at + 1);
+      at += 1;
+    } else if (char === part.end) {
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
     else if (char === "#" && part.comments !== -1) {
-      if (at - 1 !== part.comments && !BEFORE_A_COMMENT.test(before)) continue;
+      const hash = joinedBack(at - 1, joined);
+      if (hash !== part.comments && !BEFORE_A_COMMENT.test(command[hash - 1] ?? "")) continue;
       const lineEnd = lineFrom(command, at, "any").end;
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
     } else if (char === "`") going = enter("`");
@@ -1080,6 +1084,17 @@ function pastPart(
   if (going && parts.length === 0) return at;
   for (const part of parts) ends.set(keyOf(part), { to: -1, limit });
   return -1;
+}
+
+/**
+ * Where a character at `at` stands as the shell reads the line, with the
+ * backslash and line break before it taken out where the shell takes them
+ * out together: `joined` holds where the character after each such pair is.
+ */
+function joinedBack(at: number, joined: ReadonlySet<number>): number {
+  let to = at;
+  while (joined.has(to)) to -= 2;
+  return to;
 }
 
 /**
@@ -1258,11 +1273,18 @@ function zshPastPart(
    * Whether a `#` at `hash` in a `$( )` begins a comment: at the start of its
    * text, or after a space, a tab, a line break, `;`, `&` or `|`. One after a
    * `(` is read as no comment: zsh reads it as one after a `(` that begins a
-   * subshell, but not in a word, as in `echo (#i)x`.
+   * subshell, but not in a word, as in `echo (#i)x`. A backslash and a line
+   * break before it, which zsh takes out together, do not count.
    */
-  const beginsComment = (hash: number, part: ZshPart) =>
-    (hash === part.from && command[hash - 2] === "$") ||
-    BEFORE_A_ZSH_COMMENT.test(command[hash - 1] as string);
+  const beginsComment = (at: number, part: ZshPart) => {
+    const hash = joinedBack(at, joined);
+    return (
+      (hash === part.from && command[hash - 2] === "$") ||
+      BEFORE_A_ZSH_COMMENT.test(command[hash - 1] ?? "")
+    );
+  };
+  /** Where the character after each backslash and line break taken out together is. */
+  const joined = new Set<number>();
   let going = enter(first);
   while (going && parts.length > 0 && at < limit) {
     const part = parts.at(-1) as ZshPart;
@@ -1270,8 +1292,10 @@ function zshPastPart(
     const next = at + 1 < limit ? command[at + 1] : undefined;
     if (part.end === ")" && !part.math) part.cases += caseAt(command, at, part);
     at += 1;
-    if (char === "\\") at += 1;
-    else if (char === part.end && part.cases === 0) {
+    if (char === "\\") {
+      if (command[at] === "\n") joined.add(at + 1);
+      at += 1;
+    } else if (char === part.end && part.cases === 0) {
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
@@ -1525,6 +1549,8 @@ function readAs(command: string, shell: Shell): Reading {
       joins = quoted ? "odd" : "any";
     }
     const capped = closeAt === -1 && limit < frame.limit;
+    // In one that does not end, which neither shell runs, no line is joined, so none is hidden.
+    if (closeAt === -1) joins = "none";
     frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt, joins);
     frame.capped = capped;
     frames.push(frame);
