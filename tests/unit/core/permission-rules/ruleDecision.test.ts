@@ -306,6 +306,33 @@ describe("an allow rule never answers a command that could change the rules", ()
     expect(decideByRules([ALLOW_GIT], bash("git status"))).toMatchObject({ decision: "allow" });
   });
 
+  test("an option through which a program runs another, shortened as the program takes it", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["git fetch:*", "git fetch --upload-pac=./x.sh"],
+      ["git push:*", "git push --e=./x.sh"],
+      ["git ls-remote:*", "git ls-remote --u=./x.sh"],
+      ["git clone:*", "git clone -u ./x.sh origin"],
+      ["git clone:*", "git clone -qc core.sshCommand=./x.sh origin"],
+      ["git rebase:*", "git rebase -x ./x.sh main"],
+      ["npm test:*", "npm test --script-shel=./x.sh"],
+      ["npm test:*", "npm test -script-s ./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    // The ordinary commands those rules allow are still answered.
+    for (const [prefix, command] of [
+      ["git log:*", "git log -- x"],
+      ["git ls-files:*", "git ls-files -co --exclude-standard"],
+      ["git push:*", "git push -u origin main"],
+      ["npm test:*", "npm test -- --watch"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

@@ -322,27 +322,68 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
 /**
  * The options through which a program runs another program named in them:
  * `go test -exec=./x`, `go build -toolexec`, `npm test --script-shell=./x`,
- * `git -c core.pager=./x log`. Written without their dashes, as an option is
- * found with one dash or two, and with or without `=` and a value. Compared in
- * their own capitals: git's `-C`, which names a folder, is not its `-c`.
+ * `git -c core.pager=./x log`, `git push --exec=./x`. Written without their
+ * dashes, as an option is found with one dash or two, and with or without `=`
+ * and a value. Compared in their own capitals: git's `-C`, which names a
+ * folder, is not its `-c`.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
-  git: ["c", "config-env", "exec-path", "receive-pack", "upload-pack"],
+  git: ["c", "config-env", "exec", "exec-path", "receive-pack", "upload-pack"],
   go: ["exec", "toolexec", "vettool"],
   npm: ["call", "node-options", "script-shell"],
 };
 
-/** Whether a command's words hold an option through which its program runs another. */
+/**
+ * The programs that take any start of a long option's name that no other
+ * option shares, as `git fetch --upload-pac` for `--upload-pack`, and how
+ * they take it: git after two dashes only, from one letter, since its
+ * `ls-files -co` is two short options; npm after one dash or two, from two
+ * letters. Any start counts, shared or not, which refuses more than it must.
+ */
+const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letters: number }>> = {
+  git: { dashes: 2, letters: 1 },
+  npm: { dashes: 1, letters: 2 },
+};
+
+/**
+ * The one-letter options through which a git subcommand runs a program, which
+ * git takes attached to their value or after other letters too: `git clone -u
+ * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`. Each is read
+ * after its subcommand only, as `git push -u` and `git add -u` are ordinary.
+ */
+const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
+  ["clone", "cu"],
+  ["rebase", "x"],
+]);
+
+/**
+ * Whether a command's words hold an option through which its program runs
+ * another, whole or shortened as the program takes it, but never the `--`
+ * that ends the options, whose name is empty. A git subcommand is found
+ * wherever its word is, in any capitals, and in a program named for it, such
+ * as `git-clone`, which refuses more than it must.
+ */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
   if (first === undefined) return false;
-  const program = nameIn(programOf(first), Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
+  const named = programOf(first);
+  const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
   const options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
+  const shortened = TAKES_A_SHORTENED_OPTION[program];
+  const lettersOf = (word: string) =>
+    program === "git" ? (GIT_LETTERS_THAT_RUN_A_PROGRAM.get(word.toLowerCase()) ?? "") : "";
+  let letters = lettersOf(named.replace(/^git-/, ""));
   return rest.some((word) => {
+    letters += lettersOf(word);
     if (!word.startsWith("-")) return false;
-    const [name = ""] = word.replace(/^-+/, "").split("=");
-    return options.includes(name);
+    const bare = word.replace(/^-+/, "");
+    const [name = ""] = bare.split("=");
+    if (options.includes(name)) return true;
+    const dashes = word.length - bare.length;
+    if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
+    if (shortened === undefined || name.length < shortened.letters) return false;
+    return dashes >= shortened.dashes && options.some((option) => option.startsWith(name));
   });
 }
 

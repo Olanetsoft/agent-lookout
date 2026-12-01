@@ -403,5 +403,9 @@ describe("allow rules that could change the rules are refused when written", () 
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "git -c core.pager=./x log" }),
     ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "git fetch --upload-pac=./x:*" }),
+    ).toMatch(/runs another program/);
+    expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
   });
 });

@@ -573,6 +573,55 @@ describe("an option through which a program runs another", () => {
     expect(runsAProgramByOption(["git", "commit", "--cached"])).toBe(false);
     expect(runsAProgramByOption(["npm", "test", "--watch"])).toBe(false);
   });
+
+  test.each([
+    // git takes any start of a long option's name after two dashes.
+    ["git fetch --upload-pac=./x.sh"],
+    ["git fetch --upl=./x.sh"],
+    ["git pull --upload-pac=./x.sh"],
+    ["git push --receive-p=./x.sh"],
+    ["git push --exec=./x.sh"],
+    ["git push --exe ./x.sh"],
+    ["git push --e=./x.sh"],
+    ["git ls-remote --exec=./x.sh"],
+    ["git ls-remote --upload-p=./x.sh"],
+    ["git ls-remote --u=./x.sh"],
+    ["git clone --upload-p=./x.sh origin"],
+    ["git clone --u=./x.sh origin"],
+    ["git clone --config core.sshCommand=./x.sh origin"],
+    ["git clone --conf=core.sshCommand=./x.sh origin"],
+    ["git rebase --exec ./x.sh main"],
+    // git clone's -u and -c, and git rebase's -x, attached or after other letters.
+    ["git clone -u ./x.sh origin"],
+    ["git clone -u./x.sh origin"],
+    ["git clone -ccore.sshCommand=./x.sh origin"],
+    ["git clone -qc k=v origin"],
+    ["git CLONE -u ./x.sh origin"],
+    ["/usr/libexec/git-core/git-clone -u ./x.sh origin"],
+    ["git rebase -x ./x.sh main"],
+    ["git rebase -ix./x.sh main"],
+    // npm takes a start of two letters or more, after one dash or two.
+    ["npm test --script-shel=./x.sh"],
+    ["npm test --script-s ./x.sh"],
+    ["npm test --scri=./x.sh"],
+    ["npm test -script-s ./x.sh"],
+    ["npm test --node-o=--require=./y.js"],
+  ])("%s, with its option shortened as the program takes it", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git log -- x"],
+    ["git ls-files -co --exclude-standard"],
+    ["git push -u origin main"],
+    ["git add -u"],
+    ["git rebase --continue"],
+    ["git clone --depth 1 origin"],
+    ["npm test -- --watch"],
+    ["npm test -w demo"],
+  ])("%s is not, as no start of such an option is in it", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
 });
 
 describe("Agent Lookout's own files and the folders above them", () => {

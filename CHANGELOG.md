@@ -10,6 +10,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 - In the Mac app's Settings, Check for Updates… keeps the keyboard's focus while it checks, and takes no second press then. When a check finds a version ready, focus goes to Install and Restart in its place, and pressing that moves it to Check for Updates…, which takes no press while the version installs. Before, focus went to the page itself, and the focus ring and a screen reader's place were lost. (#526)
 - A permission request whose tool has a long name, as an MCP tool's can, or whose description has a word too long for the line, wraps it, in Needs you and in the session's details. Before, it ran past the window, and in a narrow one the page scrolled sideways. (#530)
 - After the computer moves to another time zone, the dates with times in a session's details, the status times, the Events log, the permission rules' answers and Sources are the new zone's, as their clocks are, without a reload. Before, they paired the old zone's date with the new zone's clock, which could be a day off. (#528)
+- An allow rule leaves to you a git or npm command that names a program to run through a shortened option, such as `git fetch --upload-pac=./x.sh` or `npm test --script-shel=./x.sh`, and one with git's `--exec`, `git clone -u` or `-c`, or `git rebase -x`. Before, the rule answered it, and Claude Code ran that program without asking you. (#519)
 
 ## 0.2.32 - 2026-11-25
 
