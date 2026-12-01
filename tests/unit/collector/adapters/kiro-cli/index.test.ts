@@ -15,6 +15,7 @@ import {
 } from "@collector/adapters/kiro-cli/index";
 import { asWritten } from "@tests/support/paths";
 import { MAX_HEADER_BYTES } from "@collector/adapters/kiro-cli/headers";
+import type { ReadOnlyIo } from "@collector/files/readOnlyIo";
 import {
   BUCKET,
   CREATED_AT,
@@ -745,6 +746,60 @@ describe("the Kiro CLI adapter", () => {
     expect((await adapter.poll()).sessions).toEqual([]);
     clock.advance(MINUTE - 2_000);
     expect((await adapter.poll()).sessions.map((one) => one.id)).toEqual([`kiro-cli:${v3IdOf(2)}`]);
+  });
+
+  test("between sweeps, looks up on every poll the folder of a session that settled since the sweep", async () => {
+    const files = memoryFiles(() => NOW);
+    const clock = handClock(NOW);
+    // Written just under a day before the sweep, so it settles at the poll after it.
+    const v3 = writeV3(files, V3, { log: v3TurnEnd(), writtenAt: NOW - DAY + 1_000 });
+    const adapter = kiroCliAdapterFor(files, { now: clock.now, inTurnEachPoll: 0 });
+    expect((await adapter.poll()).sessions.map((one) => one.status)).toEqual(["finished"]);
+    clock.advance(2_000);
+    expect((await adapter.poll()).sessions).toEqual([]);
+    files.write(v3.lock, LOCK);
+    files.touch(v3.folder, NOW + 3_000);
+    clock.advance(2_000);
+    expect((await adapter.poll()).sessions.map((one) => one.status)).toEqual(["idle"]);
+  });
+
+  test("between sweeps, keeps the folder's new time when it finds no lock, and looks for none again until it moves", async () => {
+    const files = memoryFiles(() => NOW);
+    const clock = handClock(NOW);
+    const v3 = writeV3(files, V3, { log: v3TurnEnd(), writtenAt: NOW - 2 * DAY });
+    const adapter = kiroCliAdapterFor(files, { now: clock.now });
+    await adapter.poll();
+    const lockLooksNow = async () => {
+      files.forget();
+      clock.advance(2_000);
+      expect((await adapter.poll()).sessions).toEqual([]);
+      return files.count("lstat", (target) => target === v3.lock);
+    };
+    // The folder's time moves with no lock made in it.
+    files.touch(v3.folder, NOW + 1_000);
+    expect(await lockLooksNow()).toBe(1);
+    expect(await lockLooksNow()).toBe(0);
+  });
+
+  test("between sweeps, looks for a lock in a settled session's folder made again with the same modified time", async () => {
+    const files = memoryFiles(() => NOW);
+    const clock = handClock(NOW);
+    const v3 = writeV3(files, V3, { log: v3TurnEnd(), writtenAt: NOW - 2 * DAY });
+    // Once made again, the folder has a new identity and the same modified time.
+    let madeAgain = false;
+    const io: ReadOnlyIo = {
+      ...files.io,
+      async lstat(target) {
+        const info = await files.io.lstat(target);
+        return madeAgain && asWritten(target) === v3.folder ? { ...info, ino: info.ino + 1 } : info;
+      },
+    };
+    const adapter = kiroCliAdapterFor(files, { now: clock.now, io });
+    expect((await adapter.poll()).sessions).toEqual([]);
+    files.write(v3.lock, LOCK);
+    madeAgain = true;
+    clock.advance(2_000);
+    expect((await adapter.poll()).sessions.map((one) => one.status)).toEqual(["idle"]);
   });
 
   test("lists a bucket again only when its modified time moves, and every bucket at the sweep", async () => {
