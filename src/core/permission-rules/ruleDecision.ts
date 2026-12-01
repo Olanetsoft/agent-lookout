@@ -1,16 +1,21 @@
 import {
+  commandsByProgram,
+  type CommandsByProgram,
   folderReachesOwnFiles,
-  looseCommandWords,
-  looselyMatches,
+  looselyMatchesAny,
+  looseReading,
   namesOwnFiles,
   needsItsSubcommand,
   plainCommandWords,
+  readingBudget,
   ruleCommandOf,
   runsAnotherCommand,
   runsAProgramByOption,
   runsCodeBySubcommand,
   sendsOrRunsCode,
   shellCommandWords,
+  unmarkedLine,
+  wordsInOrder,
   wordsMatch,
 } from "./commandWords.ts";
 import {
@@ -36,9 +41,15 @@ import {
  * server alone, `mcp__docs`, every tool of that server, as in Claude Code's
  * own rules, and a rule for a command matches when any command in the line,
  * split at its separators (`looseCommandWords`) or read as the shell reads
- * it (`shellCommandWords`), has its words, read loosely (`looselyMatches`):
+ * it (`shellCommandWords`), has its words, read loosely (`looselyMatches`,
+ * looked for among the commands that can run the rule's program alone,
+ * `commandsByProgram`):
  * the program by its name whatever its capitals and folder, the other words
- * in order with any words between them. An allow rule matches only:
+ * in order with any words between them. Every such command has the rule's
+ * words in the line's text in order (`wordsInOrder`), so a line without
+ * them is not read at all, and one with them that the two readings cannot
+ * be made of in `MOST_STEPS` steps, or at all, is held back: more than the
+ * readings would hold back, never less. An allow rule matches only:
  *
  * - a request the person could allow by hand on the dashboard right now:
  *   `allowable`, which is the request's own `allow`, worked out by
@@ -96,36 +107,55 @@ function toolMatches(rule: PermissionRule, request: RuleRequest): boolean {
   return isServerName(rule.tool) && request.tool.startsWith(`${rule.tool}${MCP_SEPARATOR}`);
 }
 
-/** The commands of the request's command, one reading of it, made at most once. */
-type Reading = () => string[][];
-
 /**
- * The commands of a line read as the shell reads it, or none when that
- * reading cannot be made: the first reading then decides alone.
+ * The commands of the request's command, one reading of it, made at most
+ * once, by the programs they can run, or null when it cannot be made in the
+ * steps left, or at all.
  */
-function shellReading(command: string): string[][] {
-  try {
-    return shellCommandWords(command);
-  } catch {
-    return [];
-  }
+type Reading = () => CommandsByProgram | null;
+
+/** A reading made the first time it is asked for, and kept, by the programs its commands can run. */
+function once(read: () => string[][]): Reading {
+  let made: { commands: CommandsByProgram | null } | undefined;
+  return () => {
+    if (made === undefined) {
+      try {
+        made = { commands: commandsByProgram(read()) };
+      } catch {
+        made = { commands: null };
+      }
+    }
+    return made.commands;
+  };
+}
+
+/** The request's command as the deny and ask rules read it, each part made once for all of them. */
+interface Line {
+  /** Its text with the marks a reading can take out of a word taken out (`unmarkedLine`). */
+  unmarked: () => string;
+  /** Its two readings, the second made only when a rule needs it. */
+  readings: readonly Reading[];
 }
 
 /**
  * Whether a deny or an ask rule takes the request: loosely, by the words of
  * any command in it, of the first reading and, only when that has none, of
- * the second.
+ * the second. Neither reading is made of a line without the rule's words in
+ * order, and a line with them that a reading cannot be made of is held back.
  */
-function holdsBack(
-  rule: PermissionRule,
-  request: RuleRequest,
-  readings: readonly Reading[],
-): boolean {
+function holdsBack(rule: PermissionRule, request: RuleRequest, line: Line): boolean {
   if (!toolMatches(rule, request)) return false;
   if (rule.command === undefined) return true;
   if (request.tool !== COMMAND_TOOL || request.command === undefined) return false;
   const wanted = ruleCommandOf(rule.command);
-  return readings.some((read) => read().some((words) => looselyMatches(wanted, words)));
+  // No command of either reading has the rule's words unless the line has them in order.
+  if (!wordsInOrder(wanted, line.unmarked())) return false;
+  for (const read of line.readings) {
+    const commands = read();
+    // Too long to read, or not to be read at all: held back by its words in order alone.
+    if (commands === null || looselyMatchesAny(wanted, commands)) return true;
+  }
+  return false;
 }
 
 /**
@@ -167,19 +197,23 @@ export function decideByRules(
   request: RuleRequest,
 ): RuleVerdict | null {
   // The two readings of the line, each made once for all the rules and the
-  // second only when a rule needs it: a command found by either is held back.
+  // second only when a rule needs it, with their steps from one budget: a
+  // command found by either is held back.
   const command = request.command ?? "";
-  let first: string[][] | undefined;
-  let second: string[][] | undefined;
-  const readings: Reading[] = [
-    () => (first ??= looseCommandWords(command)),
-    () => (second ??= shellReading(command)),
-  ];
+  const budget = readingBudget();
+  let unmarked: string | undefined;
+  const line: Line = {
+    unmarked: () => (unmarked ??= unmarkedLine(command)),
+    readings: [
+      once(() => looseReading(command, budget)),
+      once(() => shellCommandWords(command, budget)),
+    ],
+  };
   for (const decision of ORDER) {
     const rule = rules.find(
       (candidate) =>
         candidate.decision === decision &&
-        (decision === "allow" ? lets(candidate, request) : holdsBack(candidate, request, readings)),
+        (decision === "allow" ? lets(candidate, request) : holdsBack(candidate, request, line)),
     );
     // Last, and once for all the rules, since it reads every path of the command.
     if (rule !== undefined && (decision !== "allow" || mayBeLet(request)))

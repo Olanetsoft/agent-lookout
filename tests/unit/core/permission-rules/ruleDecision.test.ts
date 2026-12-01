@@ -1,5 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 
+import {
+  looseReading,
+  MOST_STEPS,
+  readingBudget,
+  shellCommandWords,
+  TooLongToRead,
+} from "@core/permission-rules/commandWords";
 import type { PermissionRule, RuleWords } from "@core/permission-rules/permissionRules";
 import { decideByRules, type RuleRequest } from "@core/permission-rules/ruleDecision";
 
@@ -9,9 +16,9 @@ vi.mock("@core/permission-rules/commandWords", async (importOriginal) => {
   const words = await importOriginal<typeof import("@core/permission-rules/commandWords")>();
   return {
     ...words,
-    shellCommandWords: (command: string) => {
+    shellCommandWords: (...args: Parameters<typeof words.shellCommandWords>) => {
       if (secondReading.throws) throw new RangeError("Maximum call stack size exceeded");
-      return words.shellCommandWords(command);
+      return words.shellCommandWords(...args);
     },
   };
 });
@@ -269,6 +276,70 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
     }
   });
 
+  test("a deny or an ask rule finds its command after a first word that may expand to nothing and the redirections after it, and an allow rule answers none of them", () => {
+    const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
+    for (const command of [
+      "$(true) 2>/dev/null git push --force",
+      "`true`<<E git push --force\nE",
+      "$(true) </dev/null git push --force",
+      "`true` 2>/dev/null git push --force",
+      "x=1 $(true) 2>/dev/null git push --force",
+      "$X ${Y} 2>&1 <<<yes git push --force",
+      '"$@" <<-E git push --force\n\tE',
+    ]) {
+      expect(decideByRules([ALLOW_GIT, denyForce], bash(command)), command).toEqual({
+        decision: "deny",
+        rule: denyForce,
+      });
+      expect(decideByRules([ALLOW_GIT, ASK_PUSH], bash(command)), command).toEqual({
+        decision: "ask",
+        rule: ASK_PUSH,
+      });
+      expect(decideByRules([ALLOW_GIT], bash(command)), command).toBeNull();
+    }
+  });
+
+  test("a deny or an ask rule reads every word after a first word that may hold a program that runs another, quoted or not, and an allow rule answers none of them", () => {
+    const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
+    for (const command of [
+      'SUDO=sudo; "$SUDO" 2>/dev/null git push --force',
+      '"$(command -v sudo)" 2>/dev/null git push --force',
+      "$(true)''$(echo sudo) 2>/dev/null git push --force",
+      '"$X"${SUDO-sudo} 2>/dev/null git push --force',
+      "$X$''`true` 2>/dev/null git push --force",
+      'S=sudo; "$S" {fd}>x git push --force',
+      'S=sudo; "$S" -u bot git push --force',
+      "S=sudo; \"$S\" bash -c '$(true) 2>/dev/null git push --force'",
+      `$X {${"a".repeat(70)}}>x git push --force`,
+      "$0 -c 'git push --force'",
+    ]) {
+      expect(decideByRules([ALLOW_GIT, denyForce], bash(command)), command).toEqual({
+        decision: "deny",
+        rule: denyForce,
+      });
+      expect(decideByRules([ALLOW_GIT, ASK_PUSH], bash(command)), command).toEqual({
+        decision: "ask",
+        rule: ASK_PUSH,
+      });
+      expect(decideByRules([ALLOW_GIT], bash(command)), command).toBeNull();
+    }
+    for (const command of [
+      'cd x && "$SUDO" 2>/dev/null rm -rf dist',
+      '2>/dev/null "$SUDO" rm -rf dist',
+      '"$(command -v sudo)" <<<y rm -rf dist',
+      'x=1 "${SUDO}" >log rm -rf dist',
+      '""$SUDO 2>&1 rm -rf dist',
+    ]) {
+      expect(decideByRules([DENY_RM], bash(command)), command).toEqual({
+        decision: "deny",
+        rule: DENY_RM,
+      });
+    }
+    // The program is still the first word of a command that begins with neither.
+    expect(decideByRules([denyForce], bash("<(true) 2>/dev/null git push --force"))).toBeNull();
+    expect(decideByRules([denyForce], bash('"x$@" 2>/dev/null git push --force'))).toBeNull();
+  });
+
   test("a deny rule that the line's first reading matches denies it, however long the second takes", () => {
     let line = "x y";
     for (let level = 0; level < 18; level += 1) line = `sudo "$(${line})"`;
@@ -280,7 +351,7 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  test("a second reading that throws leaves the first to decide", () => {
+  test("a second reading that throws holds back a line with the rule's words in order, and leaves the rest to the first", () => {
     const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
     secondReading.throws = true;
     try {
@@ -291,6 +362,10 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
       expect(decideByRules([denyForce, ALLOW_GIT], bash("git status"))).toEqual({
         decision: "allow",
         rule: ALLOW_GIT,
+      });
+      expect(decideByRules([denyForce], bash('FOO="a b" git push --force'))).toEqual({
+        decision: "deny",
+        rule: denyForce,
       });
     } finally {
       secondReading.throws = false;
@@ -359,6 +434,112 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
 
   test("a command rule never matches a tool that is not Bash", () => {
     expect(decideByRules([DENY_RM], tool("Read"))).toBeNull();
+  });
+});
+
+describe("a line too long to read in full", () => {
+  const DENY_PUSH = rule({ decision: "deny", tool: "Bash", command: "git push:*" });
+  const ASK_PUBLISH = rule({ decision: "ask", tool: "Bash", command: "npm publish:*" });
+  const ALLOW_ECHO = rule({ decision: "allow", tool: "Bash", command: "echo:*" });
+
+  test("is held back by a deny or an ask rule whose words are in it in order, though no command of it has them", () => {
+    // Read in full, the line runs echo, and no rule holds it back.
+    const short = `echo git push npm publish ${"$(".repeat(10)}`;
+    expect(decideByRules([DENY_PUSH, ASK_PUBLISH, ALLOW_ECHO], bash(short))).toBeNull();
+    const long = `echo git push npm publish ${"$(".repeat(100_000)}`;
+    expect(decideByRules([ALLOW_ECHO, ASK_PUBLISH, DENY_PUSH], bash(long))).toEqual({
+      decision: "deny",
+      rule: DENY_PUSH,
+    });
+    expect(decideByRules([ALLOW_ECHO, ASK_PUBLISH], bash(long))).toEqual({
+      decision: "ask",
+      rule: ASK_PUBLISH,
+    });
+  });
+
+  test("is left to the allow rules and to you when no deny or ask rule has its words in it in order", () => {
+    const long = `echo push git publish npm ${"$(".repeat(100_000)}`;
+    expect(decideByRules([DENY_PUSH, ASK_PUBLISH], bash(long))).toBeNull();
+    const plain = `echo ${"a ".repeat(500_000)}git`;
+    expect(decideByRules([DENY_PUSH, ALLOW_ECHO], bash(plain))).toEqual({
+      decision: "allow",
+      rule: ALLOW_ECHO,
+    });
+  });
+
+  test("a megabyte of the slowest shapes known is decided in well under a second", () => {
+    const rules = [DENY_PUSH, ASK_PUBLISH];
+    const started = performance.now();
+    for (const unit of ["$(", "a[$(", "$[$(", 'echo "$(";', "(", "x=$(: # \\\n"]) {
+      const body = unit.repeat(Math.ceil(2 ** 20 / unit.length));
+      // Held back by its words alone: read in full, no command of it is git push.
+      expect(decideByRules(rules, bash(`echo git push ${body}`)), unit).toEqual({
+        decision: "deny",
+        rule: DENY_PUSH,
+      });
+      expect(decideByRules(rules, bash(body)), unit).toBeNull();
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  test("a line whose second reading runs out of steps part way is held back in well under a second", () => {
+    const rules = [DENY_PUSH, ASK_PUBLISH];
+    const started = performance.now();
+    for (const unit of ["x=$(: # \\\n", "$((", "((", "${", "$[", "$("]) {
+      const line = `echo git push ${unit.repeat(Math.ceil(150_000 / unit.length))}`;
+      // The first reading fits in the steps, and the second runs out of them part way.
+      const budget = readingBudget();
+      looseReading(line, budget);
+      expect(() => shellCommandWords(line, budget), unit).toThrow(TooLongToRead);
+      expect(decideByRules(rules, bash(line)), unit).toEqual({ decision: "deny", rule: DENY_PUSH });
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  test("the two readings take their steps from one budget", () => {
+    // Each reading of the line fits in the steps alone, and the two together do not.
+    const line = `echo git push ${"(".repeat(55_000)}`;
+    const first = readingBudget();
+    looseReading(line, first);
+    const second = readingBudget();
+    shellCommandWords(line, second);
+    expect(first.left).toBeGreaterThan(0);
+    expect(second.left).toBeGreaterThan(0);
+    expect(first.left + second.left).toBeLessThan(MOST_STEPS);
+    expect(decideByRules([DENY_PUSH], bash(line))).toEqual({ decision: "deny", rule: DENY_PUSH });
+    // Read in full, no command of it is git push.
+    expect(decideByRules([DENY_PUSH], bash(`echo git push ${"(".repeat(1_000)}`))).toBeNull();
+  });
+
+  test("a line read in full, with the words of 100 deny and ask rules in it, is decided in well under a second", () => {
+    const names = Array.from({ length: 100 }, (_, at) => `tool${at}`);
+    const rules = names.map((name, at) =>
+      rule({ decision: at % 2 === 0 ? "deny" : "ask", tool: "Bash", command: `${name} go:*` }),
+    );
+    // The first words of its commands hold millions of characters in all. Read in full, no
+    // command of it is a rule's, and a line too long to read would be held back.
+    const line = `echo ${names.map((name) => `${name} go`).join(" ")} ${"$(".repeat(3_400)}`;
+    const started = performance.now();
+    expect(decideByRules(rules, bash(line))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("100 deny and ask rules look only at the commands that can run their programs, though the line's commands hold a hundred thousand words", () => {
+    const names = Array.from({ length: 100 }, (_, at) => `t${at}`);
+    const rules = names.map((name, at) =>
+      rule({ decision: at % 2 === 0 ? "deny" : "ask", tool: "Bash", command: `${name}:*` }),
+    );
+    // A command after sudo in ANSI-C quotes, eight deep, each read again as a line, so its
+    // words are read hundreds of times, each a place its program can be. Read in full, no
+    // command of it is a rule's, and the words of each rule are in the line in order.
+    let line = `sudo ${"a ".repeat(198)}`;
+    for (let level = 0; level < 8; level += 1) {
+      line = `sudo $'${line.replace(/[\\']/g, (mark) => `\\${mark}`)}'"$$[ ]"`;
+    }
+    line = `echo ${names.join(" ")}; ${line}`;
+    const started = performance.now();
+    for (let run = 0; run < 5; run += 1) expect(decideByRules(rules, bash(line))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 
