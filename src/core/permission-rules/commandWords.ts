@@ -913,12 +913,25 @@ interface Frame {
   quoted: boolean;
   /** Which backslashes at the end of a line in a comment in it join the line to the next. */
   joins: Joins;
-  /** Where the word being read goes on to, past spaces and the shell's operators: the end of an array's subscript. */
+  /**
+   * Where the word being read goes on to, past spaces and the shell's
+   * operators: the `]` that ends an array's subscript, or where the frame
+   * ends when none does.
+   */
   wordTo: number;
-  /** Where it ends, at the `)` at which bash ends a `$( )` or `<( )`, or -1 where the line does not say. */
+  /**
+   * Where it ends: at the `)` at which bash ends a `$( )` or `<( )`, the
+   * backtick that ends backticks or the `]` of a `$[ ]`, or -1 where the line
+   * does not say.
+   */
   closeAt: number;
-  /** Where it ends at the latest: at its own `closeAt`, or at that of the one it is inside. */
+  /**
+   * Where it ends at the latest: at its own `closeAt`, or at that of the one
+   * it is inside, or at the `]` of the array's subscript it was opened in.
+   */
   limit: number;
+  /** Whether its limit is the `]` of an array's subscript, where the frame it was opened in goes on. */
+  capped: boolean;
   /** Whether the command being read has had a redirection, after which bash reads no array's subscript. */
   redirected: boolean;
   /** Whether a `time` as the next word of the command being read is the shell's own word (`WORDS_BEFORE_TIME`). */
@@ -950,6 +963,7 @@ function frameAt(end: string, from: number, closeAt: number, limit: number, join
     wordTo: -1,
     closeAt,
     limit,
+    capped: false,
     redirected: false,
     timeWord: true,
     afterTime: false,
@@ -1239,7 +1253,9 @@ function zshPastPart(
  * those inside a `${ }`, are read as well; backticks end at the next
  * backtick not escaped, and a `$( )` or `<( )` at the `)` where bash ends
  * it by counting parentheses, whatever a `$[ ]`, a `${ }` or a
- * here-document inside it holds (`pastPart`); a backslash and a line break
+ * here-document inside it holds (`pastPart`), and each of them, and a
+ * `${ }`, inside a `$[ ]` or an array's subscript ends at the latest at the
+ * `]` that ends that; a backslash and a line break
  * are taken out together, as the shell joins the lines; a redirection and
  * its target, with its number, as in `2>&1`, a here-document's lines and a
  * comment are passed over, though a here-document's lines begin after a
@@ -1405,9 +1421,10 @@ function readAs(command: string, shell: Shell): Reading {
    * reads with their comments, and after one not escaped in backticks, as
    * zsh does too, and in a `$( )` inside double quotes.
    */
-  const open = (end: string, from: number) => {
-    const { limit, quoted } = frame;
-    let closeAt = -1;
+  const open = (end: string, from: number, endsAt = -1) => {
+    const { quoted } = frame;
+    const limit = latest();
+    let closeAt = endsAt;
     let joins: Joins = end === "`" ? "odd" : "none";
     if (end === "`") {
       let to = from;
@@ -1418,9 +1435,17 @@ function readAs(command: string, shell: Shell): Reading {
       closeAt = past === -1 ? -1 : past - 1;
       joins = quoted ? "odd" : "any";
     }
+    const capped = closeAt === -1 && limit < frame.limit;
     frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt, joins);
+    frame.capped = capped;
     frames.push(frame);
   };
+  /**
+   * Where a part of the line begun at `at` ends at the latest: where the
+   * frame ends, or at the `]` of the array's subscript it is in, where bash
+   * ends the subscript whatever the part holds.
+   */
+  const latest = () => (at < frame.wordTo ? frame.wordTo : frame.limit);
   /**
    * Where arithmetic whose `((` is just before `from` ends, at the `)` of its
    * second `(`, or -1 when no second `)` follows that one, and it is
@@ -1446,17 +1471,21 @@ function readAs(command: string, shell: Shell): Reading {
     frame.arithmeticTo = end;
     at += 3;
   };
-  /** Opens a `$[ ]`, the older form of `$(( ))`, where its `]` ends it, and goes past its opening. */
+  /**
+   * Opens a `$[ ]`, the older form of `$(( ))`, which its `]` ends whatever
+   * is open inside it, and goes past its opening.
+   */
   const bracketed = () => {
     zshMayDiffer = true;
+    const limit = latest();
     const end =
       shell === "bash"
-        ? pastPart(command, at + 2, "]", frame.limit, ends)
-        : zshPastPart(command, at + 2, zshPart("]", true, true), frame.limit, ends);
+        ? pastPart(command, at + 2, "]", limit, ends)
+        : zshPastPart(command, at + 2, zshPart("]", true, true), limit, ends);
     // One that does not end is no arithmetic the shell runs, and its text is read as it is.
     if (end === -1) add("$[");
     else {
-      open("]", at + 2);
+      open("]", at + 2, end - 1);
       frame.arithmeticTo = end - 1;
     }
     at += 2;
@@ -1493,32 +1522,35 @@ function readAs(command: string, shell: Shell): Reading {
   /** Adds a `${ }` to the word whole, and goes past it, though not past the arithmetic it is in. */
   const braced = () => {
     zshMayDiffer = true;
+    const limit = latest();
     const end =
       shell === "bash"
-        ? pastPart(command, at + 2, "}", frame.limit, ends)
-        : zshPastPart(
-            command,
-            at + 2,
-            zshPart("}", frame.quoted || inArithmetic()),
-            frame.limit,
-            ends,
-          );
-    const past = end === -1 ? frame.limit : end;
+        ? pastPart(command, at + 2, "}", limit, ends)
+        : zshPastPart(command, at + 2, zshPart("}", frame.quoted || inArithmetic()), limit, ends);
+    const past = end === -1 ? limit : end;
     const to = inArithmetic() ? Math.min(past, frame.arithmeticTo) : past;
     add(command.slice(at, to));
     at = to;
   };
   /**
    * Ends the frames that end at the innermost one's `limit`, where it was
-   * reached or passed, and goes on just past the `)` there. Where the
-   * reading itself would not end the `$( )` there, zsh may read the line
-   * otherwise, and it is read as zsh reads it too.
+   * reached or passed, and goes on just past the `)` there, or at the `]`
+   * of an array's subscript where that is the limit. Where the reading
+   * itself would not end the `$( )` there, zsh may read the line otherwise,
+   * and it is read as zsh reads it too.
    */
   const closeAtLimit = () => {
     const { limit } = frame;
     const clean = frame.closeAt === limit && at === limit && at >= frame.wordTo;
     if (!clean || frame.open > 0 || frame.quoted) zshMayDiffer = true;
-    while (frame.closeAt !== limit) close(limit);
+    while (frame.closeAt !== limit) {
+      const { capped } = frame;
+      close(limit);
+      if (capped) {
+        at = limit;
+        return;
+      }
+    }
     close(limit + 1);
     at = limit + 1;
   };
@@ -1623,7 +1655,7 @@ function readAs(command: string, shell: Shell): Reading {
     } else if (char === "[" && beginsSubscript()) {
       zshMayDiffer = true;
       const end = pastPart(command, at + 1, "]", frame.limit, ends);
-      frame.wordTo = end === -1 ? frame.limit : end;
+      frame.wordTo = end === -1 ? frame.limit : end - 1;
       add(char);
       at += 1;
     } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
@@ -1662,9 +1694,6 @@ function readAs(command: string, shell: Shell): Reading {
         if (frame.end === ")") zshMayDiffer = true;
         endCommand();
       }
-      at += 1;
-    } else if (char === "]" && frame.end === "]" && at === frame.arithmeticTo) {
-      close(at + 1);
       at += 1;
     } else if ((char === "<" || char === ">") && next === "(" && frame.word === undefined) {
       open(")", at + 2);

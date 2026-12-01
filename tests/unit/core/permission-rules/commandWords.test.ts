@@ -334,6 +334,19 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a $( ), ${ } or backticks in an array's subscript or $[ ] end at the ] where bash ends it", () => {
+    for (const command of [
+      "a[$(]=`\"`FOO='a b' git push --force",
+      'a[${${"}"}]= git push --force',
+      "'';a[${`}`]&FOO='a b' git push --force",
+      '$[""\'`\'$(#\\\']|FOO="a b" git push --force',
+      'echo $[ $(: #] | FOO="a b" git push --force',
+      'echo "$[ `:]` ]"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("after a redirection, bash reads no array's subscript, and [ is a plain character", () => {
     expect(
       shellCommandWords('2>/dev/null a[1 "${B:-\'}"\'}"; FOO="a b" git push --force; echo ]'),
