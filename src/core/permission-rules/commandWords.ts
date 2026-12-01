@@ -1049,6 +1049,11 @@ function zshPart(end: string, plainQuotes: boolean, math = false): ZshPart {
 /** What ends a word, for a `case` or an `esac` in a `$( )`. */
 const WORD_END = /[\s;&|()<>]/u;
 
+/** The shell's words after which a command begins, so a `case` after one begins a `case` command. */
+const WORDS_BEFORE_A_CASE: readonly string[] = WORDS_BEFORE_A_COMMAND.filter(
+  (word) => word !== "}",
+);
+
 /** Whether a `$( )` that zsh reads has a `case` begin at `at`, or an `esac` that ends one: +1, -1 or 0. */
 function caseAt(command: string, at: number, part: ZshPart): number {
   const word = command.startsWith("case", at)
@@ -1058,10 +1063,17 @@ function caseAt(command: string, at: number, part: ZshPart): number {
       : "";
   if (word === "" || !WORD_END.test(command[at + 4] ?? " ")) return 0;
   if (word === "esac") return part.cases > 0 && WORD_END.test(command[at - 1] ?? " ") ? -1 : 0;
-  // A `case` only where a command begins.
+  // A `case` only where a command begins: after `(`, `;`, `&`, `|` or a line break, past any of
+  // the shell's words that begin a command, such as `then` or `{`.
   let before = at - 1;
-  while (command[before] === " " || command[before] === "\t") before -= 1;
-  return "(;&|\n".includes(command[before] ?? "\n") ? 1 : 0;
+  for (;;) {
+    while (command[before] === " " || command[before] === "\t") before -= 1;
+    if ("(;&|\n".includes(command[before] ?? "\n")) return 1;
+    let start = before;
+    while (start > 0 && !WORD_END.test(command[start - 1] as string)) start -= 1;
+    if (!WORDS_BEFORE_A_CASE.includes(command.slice(start, before + 1))) return 0;
+    before = start - 1;
+  }
 }
 
 /**

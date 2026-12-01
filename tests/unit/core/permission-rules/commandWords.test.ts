@@ -350,6 +350,18 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("a case after then, do, { or another of the shell's words that begin a command has patterns too", () => {
+    // zsh runs each of these, and bash, which counts the ( in ${x:-((}, does not.
+    for (const command of [
+      'x=0; echo $(( $(if true; then case 1 in 1) echo 1;; esac; fi) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $({ case 1 in 1) echo 1;; esac; }) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $(if ! { case 1 in 1) echo 1;; esac; }; then :; fi) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $(while true; do case 1 in 1) echo 1; break;; esac; done) << 2${x:-((}\n))\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("a quote in arithmetic, a plain character to zsh, does not run to the end of the line", () => {
     for (const command of [
       'x=1; (( y = 1 \' )); FOO="a b" git push --force',
