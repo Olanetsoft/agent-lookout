@@ -2,6 +2,12 @@
 
 Changes that a user of Agent Lookout would notice, newest first.
 
+## Unreleased
+
+### Fixed
+
+- A control reached with Shift+Tab, or brought into view, stops below the header, which stays at the top as the page scrolls. Before, moving back through the Overview scrolled each control to the top of the window, behind the header. (#523)
+
 ## 0.2.32 - 2026-11-25
 
 The Mac app installs only an update that is whole, keeps the one you have until the new one has run, and goes on watching while it looks for one. A failing check is no longer shown as passing when two runs of its workflow overlap, and a status file left by a killed agent does not come back.

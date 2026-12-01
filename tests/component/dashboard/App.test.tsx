@@ -426,6 +426,67 @@ test.each(["dark", "light"] as const)(
   },
 );
 
+test.each([
+  [375, 667],
+  [1280, 720],
+  [1440, 900],
+] as const)(
+  "at %i by %i, moving back with Shift+Tab leaves no control in the Overview behind the header, and Tab forward none either",
+  async (width, height) => {
+    await page.viewport(width, height);
+    onTestFinished(() => window.scrollTo({ top: 0 }));
+    const many = snapshot();
+    for (let n = 3; n <= 12; n += 1) {
+      many.sessions.push(
+        session(n, {
+          name: `working-${n}`,
+          status: "working",
+          statusSince: Date.now() - n * MINUTE,
+        }),
+      );
+    }
+    const screen = await render(<App store={fixedStore(liveState({ snapshot: many }))} />);
+    await expect.element(screen.getByRole("region", { name: "Timeline" })).toBeVisible();
+
+    /** Each control in the main area that took focus with a press, and those whose box began under the header. */
+    const walk = async (back: boolean) => {
+      const under: string[] = [];
+      let stops = 0;
+      for (let presses = 0; presses < 160; presses += 1) {
+        await userEvent.tab({ shift: back });
+        const focused = document.activeElement as HTMLElement | null;
+        if (!focused || !main().contains(focused) || focused === main()) {
+          if (stops > 0) break;
+          continue;
+        }
+        stops += 1;
+        const box = focused.getBoundingClientRect();
+        if (box.top < header().getBoundingClientRect().bottom) {
+          under.push(focused.getAttribute("aria-label") ?? focused.textContent ?? focused.tagName);
+        }
+      }
+      return { stops, under };
+    };
+
+    // From past the last control, with the page at its foot.
+    const end = document.createElement("span");
+    end.tabIndex = -1;
+    document.body.append(end);
+    onTestFinished(() => end.remove());
+    end.focus();
+    window.scrollTo({ top: document.documentElement.scrollHeight });
+    const back = await walk(true);
+    expect(back.stops).toBeGreaterThan(20);
+    expect(back.under).toEqual([]);
+
+    window.scrollTo({ top: 0 });
+    startAtTop();
+    const forward = await walk(false);
+    expect(forward.stops).toBe(back.stops);
+    expect(forward.under).toEqual([]);
+  },
+);
+
 test("the tab title carries how many sessions need the person", async () => {
   const store = fixedStore(liveState());
   await render(<App store={store} />);

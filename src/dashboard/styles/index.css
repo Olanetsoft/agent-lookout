@@ -584,9 +584,14 @@
   /*
    * The window's own colour is the top of the ground, for the edges a scroll can
    * pull into view. The ground itself is the fixed `.ground` layer.
+   *
+   * A control the keyboard or a scroll into view brings up stops under the
+   * header, which stays at the top as the page scrolls, where the view begins
+   * at the top of the page: the inset, the header and the gap under it.
    */
   html {
     background-color: var(--ground-top);
+    scroll-padding-top: calc(var(--spacing-window) + var(--spacing-header) + --spacing(4));
   }
 
   body {
