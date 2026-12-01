@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { WaitDay, WaitPeriod, WaitsResponse } from "@core/api";
 import { setApiHost } from "@dashboard/lib/api/apiHost";
@@ -264,6 +264,34 @@ describe("waitsAt", () => {
     expect(waitsAt(west, at(7, 0, 30)).today.openMs).toBe(10 * MINUTE + 9 * HOUR + 30 * MINUTE);
     expect(waitsAt(west, at(7, 1, 30))).toBe(west);
   });
+
+  // New York's clocks go back on November 1, 2026, and forward on March 8.
+  test.each([
+    { month: 10, date: 1, hours: 25 },
+    { month: 2, date: 8, hours: 23 },
+  ])(
+    "in a tab in the collector's own zone, open waits go on to its next midnight on a day of $hours hours",
+    ({ month, date, hours }) => {
+      const zoneBefore = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      vi.stubEnv("TZ", "America/New_York");
+      try {
+        const from = new Date(2026, month, date).getTime();
+        const answer = { ...open, at: from + 12 * HOUR, today: { ...open.today, from } };
+        const midnight = new Date(2026, month, date + 1).getTime();
+        expect(midnight - from).toBe(hours * HOUR);
+        // Half an hour before the next midnight, and half an hour after.
+        expect(waitsAt(answer, midnight - 30 * MINUTE).today.openMs).toBe(
+          10 * MINUTE + (hours - 12) * HOUR - 30 * MINUTE,
+        );
+        expect(waitsAt(answer, midnight + 30 * MINUTE)).toBe(answer);
+      } finally {
+        // Node on Windows keeps the zone it was last given when `TZ` is
+        // deleted, so the zone in force before is given again first.
+        vi.stubEnv("TZ", zoneBefore);
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 });
 
 describe("fetchWaitTotals", () => {

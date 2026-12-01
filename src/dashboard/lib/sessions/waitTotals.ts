@@ -8,7 +8,7 @@
 import type { SessionWaitTotal, WaitDay, WaitPeriod, WaitsResponse, WaitTotal } from "@core/api";
 import { apiRequest } from "@dashboard/lib/api/apiHost";
 import { readWaits } from "@dashboard/lib/api/readApi";
-import { clockAt, durationInWords, formatDuration } from "@dashboard/lib/format";
+import { clockAt, durationInWords, formatDuration, startOfDay } from "@dashboard/lib/format";
 
 /** How often the card asks again while it is on the page. */
 export const WAITS_REFRESH_MS = 30_000;
@@ -136,19 +136,33 @@ export function coverageNote(waits: WaitsResponse): string {
 }
 
 /**
+ * When the collector's today, which began at `from`, ends. When the tab's own
+ * day began at that moment too, as in a tab in the zone Agent Lookout started
+ * in, it ends at the tab's next midnight, 23 or 25 hours on where the clocks
+ * change that day. Otherwise it is taken to end a day after it began.
+ */
+function endOfToday(from: number): number {
+  if (startOfDay(from) !== from) return from + DAY_MS;
+  const next = new Date(from);
+  next.setDate(next.getDate() + 1);
+  next.setHours(0, 0, 0, 0);
+  return next.getTime();
+}
+
+/**
  * The totals as they stand at `at`, a moment after the answer: each wait still
  * open has gone on, and Agent Lookout gone on measuring, for the time since.
  * The page asks every 30 seconds, and the hero and Last hour move each second,
  * so between answers this moves with them. Past the collector's next midnight,
  * whatever the tab's zone, it waits for the next answer, which begins the new
- * day. That midnight is taken as a day after today's began, so on a day of 25
- * hours, where the collector's clocks go back, the figures move only with each
- * answer in its last hour, and on one of 23 they go on past midnight until the
- * next answer.
+ * day. In a tab whose own day begins at another moment, that midnight is taken
+ * as a day after today's began, so on a day of 25 hours, where the collector's
+ * clocks go back, the figures move only with each answer in its last hour, and
+ * on one of 23 they go on past midnight until the next answer.
  */
 export function waitsAt(waits: WaitsResponse, at: number): WaitsResponse {
   const gone = at - waits.at;
-  if (gone <= 0 || at >= waits.today.from + DAY_MS || !wasMeasured(waits.today)) {
+  if (gone <= 0 || at >= endOfToday(waits.today.from) || !wasMeasured(waits.today)) {
     return waits;
   }
   const open = new Set(
