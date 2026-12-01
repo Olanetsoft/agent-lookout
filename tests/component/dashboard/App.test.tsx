@@ -1218,7 +1218,8 @@ test("at 320 pixels with text at 200%, This copy's version goes under its label,
   });
   setApiHost(async (path, init) => {
     if (path === "/api/health" && init?.keepalive !== true) {
-      return new Response(JSON.stringify({ ok: true, version: "0.2.33" }));
+      // A version other than the page's, whatever version the page is.
+      return new Response(JSON.stringify({ ok: true, version: "99.0.0" }));
     }
     return path === "/api/waits"
       ? new Response(JSON.stringify(quietWaits(Date.now())))
@@ -1243,7 +1244,7 @@ test("at 320 pixels with text at 200%, This copy's version goes under its label,
   words.selectNodeContents(row()!.children[1]!);
   const version = words.getBoundingClientRect();
 
-  expect(row()!.children[1]!.textContent).toBe("v0.2.33");
+  expect(row()!.children[1]!.textContent).toBe("v99.0.0");
   expect(version.width).toBeGreaterThan(0);
   expect(version.left).toBeGreaterThanOrEqual(list.getBoundingClientRect().left);
   expect(version.right).toBeLessThanOrEqual(inside + 0.5);
