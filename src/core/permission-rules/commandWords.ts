@@ -587,11 +587,13 @@ function nextStates(state: string, word: string): string[] {
 /**
  * The options npm may read in `word`, each written up to its `=`: the word's
  * own, and each value after an `=` in it that is an option. npm reads `--x=v`
- * as `--x` and then `v`, and when `--x` takes no value, it reads `v` again as
- * a word of its own. So `npm test --yes=-c ./x` is `--call ./x`, and
- * `npm install --tag=--python=./x` sets node-gyp's Python. Each such value
- * counts, which refuses more than it must where the option keeps it, as
- * `--registry=-c` does.
+ * as `--x` and then `v`, and reads `v` again as a word of its own when `--x`
+ * takes no value, such as `--yes`, or takes text and `v` starts with a dash,
+ * such as `--tag`. So `npm test --yes=-c ./x` is `--call ./x`, and
+ * `npm install --tag=--python=./x` sets node-gyp's Python. node-gyp reads its
+ * own words the same way after the end of npm's options. Each such value
+ * counts, which refuses more than it must where the option keeps it, as one
+ * npm does not know does, such as `--mode=--dev`.
  */
 function npmOptionsIn(word: string): string[] {
   const [head = "", ...values] = word.split("=");
@@ -789,9 +791,9 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
  * node-gyp's count only whole before the end of npm's options, and shortened
  * after it (`npmReadings`). npm's `-c` counts before the end and node-gyp's
  * `-C` after it, alone or last among other letters (`runsByLetters`). A word
- * npm may read either way counts both ways, and so does each option npm reads
- * again from the value after an `=` (`npmOptionsIn`). A word made only of
- * dashes is never an option, as its name is empty.
+ * npm may read either way counts both ways. Each option npm may read again
+ * from the value after an `=` (`npmOptionsIn`) counts as its word does. A
+ * word made only of dashes is never an option, as its name is empty.
  *
  * git send-email's are read as Perl reads them (`sendEmailRunsAt`). For go, a
  * word that names a program its linker runs counts (`GO_LINKER`). A git

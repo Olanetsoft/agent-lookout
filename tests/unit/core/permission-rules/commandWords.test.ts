@@ -1835,6 +1835,11 @@ describe("an option npm reads again from the value after =", () => {
     ["npm test -=-c ./x"],
     ["npm test --yes=--yes=-c ./x"],
     ["npm test --yes=-=-c ./x"],
+    // After the end of npm's options, node-gyp reads its own words the same way.
+    ["npm run build -- --debug=-C ./x"],
+    ["npm run build -- --arch=--python=./x"],
+    ["npm run build -- --release=--pyth=./x"],
+    ["npm run build -- --arch=--noded=./x"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
@@ -1846,6 +1851,8 @@ describe("an option npm reads again from the value after =", () => {
     ["npm test --yes==-c ./x"],
     ["npm test --tag=x=-c ./x"],
     ["npm run build --x=-- -c rollup.config.js"],
+    ["npm test -- --node-args=--inspect"],
+    ["npm start -- --js-flags=--expose-gc"],
   ])("%s is not", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(false);
   });
