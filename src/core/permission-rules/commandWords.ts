@@ -457,7 +457,7 @@ const SEND_EMAIL = "send-email";
  * `--sendmail-cmd`. A shorter start is another option, as `--to` and `--cc`
  * are, which name addresses, or one git passes on to `git format-patch`,
  * which refuses it. `h` alone asks for help, but with a value, as in
- * `--h=./x`, it is `--header-cmd`.
+ * `--h=./x`, it is `--header-cmd`, so that one counts from `h`.
  */
 const SEND_EMAIL_COMMANDS: ReadonlyMap<string, string> = new Map([
   ["cc-cmd", "cc-cm"],
@@ -533,7 +533,8 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
     if (program !== "git") return;
     const subcommand = word.toLowerCase();
     letters += GIT_LETTERS_THAT_RUN_A_PROGRAM.get(subcommand) ?? "";
-    options = [...options, ...(GIT_OPTIONS_THAT_RUN_A_PROGRAM.get(subcommand) ?? [])];
+    const long = GIT_OPTIONS_THAT_RUN_A_PROGRAM.get(subcommand);
+    if (long !== undefined) options = [...options, ...long];
     sendEmail ||= subcommand === SEND_EMAIL;
   };
   reach(named.replace(/^git-/, ""));
