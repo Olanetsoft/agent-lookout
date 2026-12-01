@@ -284,6 +284,46 @@ test("a wait open since yesterday is amber only in today's bar, and only today's
   expect(warmElements(screen.container)).toEqual([today!.querySelector('[data-kind="open"]')]);
 });
 
+/** The same answer from Agent Lookout a time zone east of the tab: each of its midnights an hour sooner. */
+function eastOfTab(answer: WaitsResponse): WaitsResponse {
+  const day = (each: WaitDay): WaitDay => ({
+    ...each,
+    from: each.from - HOUR,
+    to: each.to === answer.at ? each.to : each.to - HOUR,
+  });
+  const period = (each: WaitPeriod): WaitPeriod => ({
+    ...each,
+    from: each.from - HOUR,
+    days: each.days.map(day),
+  });
+  return { ...answer, today: period(answer.today), sevenDays: period(answer.sevenDays) };
+}
+
+test("with Agent Lookout a time zone east of the tab, each day is named from its own date, and today's wait is still open", async () => {
+  answering(() => eastOfTab(waits(true)));
+  const screen = await render(<WaitsCard history={null} sessions={[]} asOf={NOW} />);
+  await expect.element(screen.getByText("By day")).toBeVisible();
+  const rows = days(screen.container);
+  // Noon on the tab's clock is that date in any zone.
+  const named = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  expect(rows.map((row) => part(row, "label").textContent)).toEqual([
+    ...[0, 1, 2, 3, 4].map((n) => named.format(new Date(2026, 8, 30 + n, 12))),
+    "Yesterday",
+    "Today",
+  ]);
+  const today = rows.at(-1) as HTMLElement;
+  expect(today.dataset.open).toBe("true");
+  expect(part(today, "label").className).toContain("font-semibold");
+  expect(part(today, "track").getAttribute("aria-label")).toBe(
+    "Today: waited 30 minutes in 4 waits, still waiting, measured for 9 hours 12 minutes",
+  );
+  expect(warmElements(screen.container)).toEqual([today.querySelector('[data-kind="open"]')]);
+});
+
 test("between answers a wait still open goes on, with the hero and Last hour, second by second", async () => {
   const asked = answering(() => waits(true));
   const screen = await render(<WaitsCard history={null} sessions={[]} asOf={NOW} />);
