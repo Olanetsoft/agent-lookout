@@ -117,6 +117,8 @@ const SETTINGS: SettingsResponse = {
   ruleAnswers: [],
   ruleAnswersSince: Date.now() - 60_000,
 };
+/** The version of Agent Lookout that answers `/api/health`: the page's own unless a test says otherwise, and null for none. */
+let running: string | null;
 /** Whether the Mac app keeps the Mac awake, as `GET /api/app/keep-awake` says on first launch. */
 const KEEP_AWAKE_OFF = { on: false, holding: false, failed: false };
 /** The paths the view asked the app for. */
@@ -141,6 +143,7 @@ beforeEach(() => {
   ntfy = NTFY_OFF;
   pushover = PUSHOVER_OFF;
   pullRequests = PULL_REQUESTS_OFF;
+  running = __APP_VERSION__;
   testAnswer = { status: 200, body: { ok: true, channel: "ntfy", sentAt: Date.now() } };
   tests = [];
   asked = [];
@@ -161,6 +164,12 @@ beforeEach(() => {
       await macTest.held;
       return new Response(JSON.stringify(macTest.body), {
         status: macTest.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (path === "/api/health") {
+      if (running === null) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ ok: true, version: running }), {
         headers: { "Content-Type": "application/json" },
       });
     }
@@ -271,6 +280,85 @@ test("the facts about this copy say its version and that Agent Lookout sends its
     ["Your data", "Agent Lookout sends it nowhere"],
   ]);
   expect(__APP_VERSION__).toMatch(/^\d+\.\d+\.\d+/);
+  // The version running is the page's own, so nothing asks for a reload.
+  expect(asked).toContain("/api/health");
+  expect(copy.element().querySelector('[data-part="note"]')).toBeNull();
+});
+
+/** The version This copy gives, and the line under it, if any. */
+const versionRow = (screen: Awaited<ReturnType<typeof render>>) => {
+  const row = screen
+    .getByRole("region", { name: "This copy" })
+    .element()
+    .querySelector('[data-slot="fact-row"]') as HTMLElement;
+  return [
+    row.querySelector("dd")?.textContent,
+    row.querySelector('[data-part="note"]')?.textContent ?? null,
+  ];
+};
+
+const OLDER_PAGE = `This page is from v${__APP_VERSION__}, not the version running. Reload it.`;
+
+test.each([1280, 375])(
+  "at %i pixels, when the version running is not the page's, This copy gives the one running and, under it, says to reload the page",
+  async (width) => {
+    await page.viewport(width, 900);
+    onTestFinished(() => page.viewport(1280, 900));
+    running = "99.0.0";
+    const screen = await render(<SettingsView />);
+
+    await vi.waitFor(() => expect(versionRow(screen)).toEqual(["v99.0.0", OLDER_PAGE]));
+    const card = screen.getByRole("region", { name: "This copy" }).element();
+    const row = card.querySelector('[data-slot="fact-row"]') as HTMLElement;
+    const note = row.querySelector('[data-part="note"]') as HTMLElement;
+    expect(note.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      (row.querySelector("dd") as HTMLElement).getBoundingClientRect().bottom,
+    );
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+    expect(note.getBoundingClientRect().right).toBeLessThanOrEqual(
+      card.getBoundingClientRect().right - 24 + 0.5,
+    );
+    expect(warmPaint(screen.container)).toEqual([]);
+  },
+);
+
+test("the version running is read again when Agent Lookout has been started again, and only then", async () => {
+  const startedAt = Date.now() - 60_000;
+  const screen = await render(<SettingsView history={{ ...KEPT_ELSEWHERE, startedAt }} />);
+  await vi.waitFor(() => expect(asked).toContain("/api/health"));
+  expect(versionRow(screen)).toEqual([`v${__APP_VERSION__}`, null]);
+
+  // Updated and started again while the page is open.
+  running = "99.0.0";
+  const reads = () => asked.filter((path) => path === "/api/health").length;
+  await screen.rerender(<SettingsView history={{ ...KEPT_ELSEWHERE, startedAt }} />);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(reads()).toBe(1);
+  expect(versionRow(screen)).toEqual([`v${__APP_VERSION__}`, null]);
+
+  await screen.rerender(
+    <SettingsView history={{ ...KEPT_ELSEWHERE, startedAt: startedAt + 30_000 }} />,
+  );
+  await vi.waitFor(() => expect(versionRow(screen)).toEqual(["v99.0.0", OLDER_PAGE]));
+  expect(reads()).toBe(2);
+
+  // A read that gets no answer keeps the version last read.
+  running = null;
+  await screen.rerender(
+    <SettingsView history={{ ...KEPT_ELSEWHERE, startedAt: startedAt + 60_000 }} />,
+  );
+  await vi.waitFor(() => expect(reads()).toBe(3));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(versionRow(screen)).toEqual(["v99.0.0", OLDER_PAGE]);
+});
+
+test("when Agent Lookout does not say which version runs, This copy gives the page's own, and asks for no reload", async () => {
+  running = null;
+  const screen = await render(<SettingsView />);
+  await vi.waitFor(() => expect(asked).toContain("/api/health"));
+  await yourData(screen);
+
+  expect(versionRow(screen)).toEqual([`v${__APP_VERSION__}`, null]);
 });
 
 test("in a browser there is no Menu bar, Keep awake or Updates card, and nothing asks the app", async () => {
@@ -1594,6 +1682,7 @@ test("with nothing set, the Email card says email is off and which two settings 
   expect(card.querySelectorAll("button, a, input")).toHaveLength(0);
   expect([...new Set(asked)].sort()).toEqual([
     "/api/email",
+    "/api/health",
     "/api/ntfy",
     "/api/pull-requests",
     "/api/pushover",

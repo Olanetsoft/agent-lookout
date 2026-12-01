@@ -1943,14 +1943,16 @@ test("pressing the button in Settings tells the app at once, in one request that
   const told: [string, string | null, boolean][] = [];
   setApiHost(async (path, init) => {
     // The Email, Webhook, ntfy, Pushover and Pull requests cards read whether they are
-    // set up, and the Time rules card what they are. Those reads are not the news here.
+    // set up, the Time rules card what they are, and This copy which version runs,
+    // without keepalive. Those reads are not the news here.
     if (
       path === "/api/email" ||
       path === "/api/webhook" ||
       path === "/api/ntfy" ||
       path === "/api/pushover" ||
       path === "/api/pull-requests" ||
-      path === "/api/settings"
+      path === "/api/settings" ||
+      (path === "/api/health" && init?.keepalive !== true)
     ) {
       return new Response("{}");
     }
@@ -2001,7 +2003,8 @@ test("finished switched on in Settings tells the app at once, and a session that
       path === "/api/ntfy" ||
       path === "/api/pushover" ||
       path === "/api/pull-requests" ||
-      path === "/api/settings"
+      path === "/api/settings" ||
+      (path === "/api/health" && init?.keepalive !== true)
     ) {
       return new Response("{}");
     }

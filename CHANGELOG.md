@@ -23,6 +23,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 - Settings' This copy says where your data goes only once the Email, Webhook, ntfy, Pushover and Pull requests cards have their answers, and says that it could not be read while one of them could not be. Before, it said Agent Lookout sends it nowhere until they answered, or when Agent Lookout did not answer, even with email or a webhook set up. (#524)
 - The Time rules card in Settings reads your rules again 5 seconds after each read that gets no answer, and shows them once Agent Lookout answers. Before, when it got no answer as Settings opened, it kept saying the time rules could not be read until you left Settings and came back. (#525)
 - Waits names each day by its date as Agent Lookout counts it, with Agent Lookout's own Today and Yesterday, and draws today's open wait as open, in a tab in any time zone. Before, in a tab west of the zone Agent Lookout started in, days could be named a day early, with today's row named Yesterday and a wait still open drawn as answered. (#527)
+- Settings' This copy gives the version of Agent Lookout that is running, and when the page is of another, as one left open while Agent Lookout was updated and started again, a line under it says to reload the page. Before, it gave the page's own version, and nothing said the page was older than the app it talked to. (#529)
 
 ## 0.2.32 - 2026-11-25
 

@@ -25,6 +25,7 @@ import {
 } from "@dashboard/hooks/app/useNotificationTest";
 import { useNow } from "@dashboard/hooks/data/useNow";
 import { useNotificationSetting } from "@dashboard/hooks/notifications/useNotificationSetting";
+import { useRunningVersion } from "@dashboard/hooks/settings/useRunningVersion";
 import {
   useOutboundStatus,
   type OutboundStatusReading,
@@ -509,7 +510,10 @@ function whereDataGoes(sending: Sending): string | null {
 }
 
 interface SettingsViewProps {
-  /** The history the page holds, as `/api/history` last answered. Null before the app has answered. */
+  /**
+   * The history the page holds, as `/api/history` last answered. Null before
+   * the app has answered. A new `startedAt` has the running version read again.
+   */
   history?: Pick<HistoryResponse, "startedAt" | "since" | "kept"> | null;
   now?: number;
   /** Told once the history has been cleared, so the page reads it again at once. */
@@ -542,6 +546,11 @@ interface SettingsViewProps {
  * app, whether permission prompts can be answered from here, and the
  * permission rules that answer them for the person.
  *
+ * The version in This copy is the one running, as `/api/health` says, read
+ * again whenever Agent Lookout has been started again. When the page is of
+ * another, as a page left open while Agent Lookout was updated and started
+ * again is, a line under it says to reload the page.
+ *
  * The page knows it is in the app's window by its address. In a browser there
  * is no Menu bar card, no Keep awake card and no Updates card: a browser tab
  * has no menu bar item and cannot keep the Mac awake, and `npx agent-lookout`
@@ -565,6 +574,8 @@ export function SettingsView({
   const ntfy = useOutboundStatus(fetchNtfyStatus);
   const pushover = useOutboundStatus(fetchPushoverStatus);
   const pullRequests = useOutboundStatus(fetchPullRequestsStatus);
+  // The page's own version until the app has said which is running.
+  const running = useRunningVersion(history?.startedAt ?? null) ?? __APP_VERSION__;
   // Emails, webhook posts and pushes are the only things Agent Lookout sends
   // off this computer, and only once set up, with the names gh sends GitHub
   // for pull requests, once those are on and gh can be asked.
@@ -652,8 +663,16 @@ export function SettingsView({
         <PermissionRulesCard answering={answering} now={clock} />
         <SectionCard title='This copy'>
           <FactList className='px-6 pb-3'>
-            <FactRow label='Version' mono>
-              v{__APP_VERSION__}
+            <FactRow
+              label='Version'
+              mono
+              note={
+                running === __APP_VERSION__
+                  ? undefined
+                  : `This page is from v${__APP_VERSION__}, not the version running. Reload it.`
+              }
+            >
+              v{running}
             </FactRow>
             <FactRow label='Your data'>
               {dataGoes !== null && <FactText>{dataGoes}</FactText>}
