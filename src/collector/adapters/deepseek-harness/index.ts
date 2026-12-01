@@ -62,10 +62,10 @@ export const RECHECK_MS = 60_000;
 /** How often, at most, `ps` is asked which programs run, while a session's status depends on it. */
 export const PROCESS_CHECK_MS = 10_000;
 
-/** The most sessions shown, newest first. */
+/** The most sessions shown. */
 export const MAX_SESSIONS = 200;
 
-/** The most subagents' logs of the sessions shown read past their first line, newest first. */
+/** The most subagents' logs of the sessions shown read past their first line. */
 export const MAX_CHILD_LOGS = 200;
 
 /** The most logs whose first line is read on one poll, newest first. The rest wait for the next. */
@@ -261,19 +261,18 @@ interface Family {
  *
  * Each poll finds the logs of format 4 written in the last day
  * (`logFiles.ts`), and reads the first line of each it has not read before,
- * at most 400 a poll. Of those, the 200 newest sessions that are not a
- * subagent's are shown, and their logs, and those of their subagents, the
- * 200 newest, are read on (`logReader.ts`), one at a time, as bytes
- * (`lines.ts`), undoing Zstandard with `node:zlib` one frame at a time
- * (`zstdFrames.ts`). A session that needed you at the last poll comes first
- * among the sessions, and a subagent's log whose wait held one there among
- * the subagents'. While a session's status depends on it, it asks `ps` when
- * each program that could write a session started (`processes.ts`), at most
- * every 10 seconds, and sooner, though not within 2 seconds of the last ask,
- * when a session is written after `ps` showed no `node` or DeepSeek Harness
- * program, or up to 2 seconds before. Nothing else is opened: not
- * `session.lock`, which is never looked up, not DeepSeek Harness's settings
- * or keys.
+ * at most 400 a poll. Of those, 200 sessions that are not a subagent's are
+ * shown, those that needed you at the last poll first and then the newest.
+ * Their logs, and 200 logs of their subagents, those whose wait held their
+ * session there first and then the newest, are read on (`logReader.ts`), one
+ * at a time, as bytes (`lines.ts`), undoing Zstandard with `node:zlib` one
+ * frame at a time (`zstdFrames.ts`). While a session's status depends on it,
+ * it asks `ps` when each program that could write a session started
+ * (`processes.ts`), at most every 10 seconds, and sooner, though not within
+ * 2 seconds of the last ask, when a session is written after `ps` showed no
+ * `node` or DeepSeek Harness program, or up to 2 seconds before. Nothing else
+ * is opened: not `session.lock`, which is never looked up, not DeepSeek
+ * Harness's settings or keys.
  *
  * A session's status is `deepseekHarnessStatusOf`'s. A Node.js that cannot
  * read Zstandard, as before 22.15, shows only uncompressed logs, and says so.
@@ -565,7 +564,7 @@ export function createDeepseekHarnessAdapter(options: DeepseekHarnessAdapterOpti
           checkedAt,
         );
         writes.push(childWrite);
-        // One not read on, as past the newest 200, counts for nothing. One too long, stuck, or whose
+        // One not read on, as past the 200, counts for nothing. One too long, stuck, or whose
         // read on failed, which leaves it read only to its first line, counts as a turn not known.
         const log = child.log;
         if (log === null) continue;
