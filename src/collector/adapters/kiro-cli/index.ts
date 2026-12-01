@@ -64,8 +64,8 @@ export const SWEEP_MS = 60_000;
 /**
  * Between sweeps, how many settled V3 sessions, those written last as the
  * last sweep found them, have their folder looked up on every poll. Taking or
- * letting go of a lock moves the folder's modified time, and only then is the
- * lock looked for.
+ * letting go of a lock moves the folder's modified time, and the lock is
+ * looked for only when the folder's modified time or identity changed.
  */
 export const NEWEST_EACH_POLL = 200;
 
@@ -325,10 +325,10 @@ function processCheckFacts(asksPs: boolean, pollIntervalMs: number): SourceFact[
  * every other once a minute. In between, a V2 session's lock is found in its
  * folder's listing. A V3 session's folder is looked up with one `lstat`, on
  * every poll for the 200 written last and 200 more in turn, and its lock only
- * when the folder's modified time moved, as taking a lock moves it. So an old
- * session opened again shows within a minute. A session is listed while it is
- * open or not known to be closed, and for a day after it was last written or
- * last seen open.
+ * when the folder's modified time or identity changed, as taking a lock moves
+ * its modified time. So an old session opened again shows within a minute. A
+ * session is listed while it is open or not known to be closed, and for a day
+ * after it was last written or last seen open.
  *
  * A lock is open when signal 0 finds its process, which sends nothing, it was
  * taken since the computer started and, on a Mac, `ps` says its process started
@@ -586,7 +586,8 @@ export function createKiroCliAdapter(options: KiroCliAdapterOptions = {}): Adapt
           // A V3 session's folder must be a real folder before anything in it is looked at.
           folder = place.folder === undefined ? null : await folderInfo(place.folder, io);
           if (folder === null) continue;
-          // Taking or letting go of a lock moves the folder's time: until it moves, nothing in it is looked at.
+          // Taking or letting go of a lock moves the folder's time: until its
+          // modified time or identity changes, nothing in it is looked at.
           if (was.folder !== undefined && sameFolder(was.folder, folder)) {
             stillSettled.set(id, was);
             continue;
