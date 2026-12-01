@@ -397,6 +397,8 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["git grep:*", "git grep --open=./x.sh needle"],
       ["git difftool:*", "git difftool -x ./x.sh"],
       ["go build:*", "go build -ldflags=-extld=./x.sh ."],
+      ["go build:*", "go build -buildmode=c-archive -ldflags=-extar=./x.sh ."],
+      ["go test:*", "go test -ldflags=-extar=./x.sh ./..."],
     ] as const) {
       expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
     }

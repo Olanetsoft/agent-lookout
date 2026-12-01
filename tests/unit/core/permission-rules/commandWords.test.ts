@@ -811,6 +811,9 @@ describe("an option through which a program runs another", () => {
     ["go build -ldflags=all=-extld=./x.sh ."],
     ["go build -ldflags all=-extld=./x.sh ."],
     ["go test -ldflags -extld=./x.sh ."],
+    // And the archiver it runs for -buildmode=c-archive.
+    ["go build -buildmode=c-archive -ldflags=-extar=./x.sh ."],
+    ["go build -ldflags -extar=./x.sh ."],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });

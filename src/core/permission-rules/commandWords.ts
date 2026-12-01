@@ -354,10 +354,12 @@ export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string
 const NPM_NO = /^(?:no-)+/i;
 
 /**
- * What in a word of a go command names the program its linker runs, in
- * `-ldflags=-extld=./x`, `-ldflags all=-extld=./x` or with `-extldflags`.
+ * What in a word of a go command names a program its linker runs: the
+ * linker, in `-ldflags=-extld=./x`, `-ldflags all=-extld=./x` or with
+ * `-extldflags`, and the archiver of `-buildmode=c-archive`, in
+ * `-ldflags=-extar=./x`.
  */
-const GO_LINKER = "-extld";
+const GO_LINKER: readonly string[] = ["-extld", "-extar"];
 
 /**
  * The programs that take any start of a long option's name that no other
@@ -390,7 +392,7 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
  * Whether a command's words hold an option through which its program runs
  * another, whole or shortened as the program takes it, for npm after any
  * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
- * is empty; or, for go, a word that names its linker's program (`GO_LINKER`).
+ * is empty; or, for go, a word that names a program its linker runs (`GO_LINKER`).
  * A git subcommand is found wherever its word is, in any capitals, and in a
  * program named for it, such as `git-clone`, which refuses more than it must.
  */
@@ -407,7 +409,7 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   let letters = lettersOf(named.replace(/^git-/, ""));
   return rest.some((word) => {
     letters += lettersOf(word);
-    if (program === "go" && word.includes(GO_LINKER)) return true;
+    if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
     const [written = ""] = bare.split("=");
