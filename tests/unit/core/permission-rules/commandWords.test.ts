@@ -840,6 +840,85 @@ describe("an option through which a program runs another", () => {
   });
 });
 
+describe("git send-email's options that run a command", () => {
+  test.each([
+    ["git send-email --sendmail-cmd=./x.sh 0001.patch"],
+    ["git send-email --sendmail-cmd ./x.sh 0001.patch"],
+    ["git send-email --to-cmd=./x.sh 0001.patch"],
+    ["git send-email --cc-cmd ./x.sh 0001.patch"],
+    ["git send-email --header-cmd=./x.sh 0001.patch"],
+    // Shortened as git takes them, from the shortest start no other option shares.
+    ["git send-email --sendm=./x.sh 0001.patch"],
+    ["git send-email --to-cm ./x.sh 0001.patch"],
+    ["git send-email --cc-cm=./x.sh 0001.patch"],
+    ["git send-email --he ./x.sh 0001.patch"],
+    ["git send-email --head=./x.sh 0001.patch"],
+    // `h` alone is help, but with a value it is header-cmd.
+    ["git send-email --h=./x.sh 0001.patch"],
+    ["git send-email -h=./x.sh 0001.patch"],
+    ["git send-email --H=./x.sh 0001.patch"],
+    // After one dash or a `+`, and in any capitals.
+    ["git send-email -sendmail-cmd ./x.sh 0001.patch"],
+    ["git send-email +sendmail-cmd=./x.sh 0001.patch"],
+    ["git send-email -to-cm ./x.sh 0001.patch"],
+    ["git send-email +he=./x.sh 0001.patch"],
+    ["git send-email --TO-CMD=./x.sh 0001.patch"],
+    ["git send-email --Sendmail-Cmd ./x.sh 0001.patch"],
+    // Anywhere: after a patch, and after a -- that another option takes as its value.
+    ["git send-email 0001.patch --to-cmd ./x.sh"],
+    ["git send-email --to -- --sendmail-cmd=./x.sh 0001.patch"],
+    // After git's own options, in any capitals, and as git-send-email.
+    ["git -C repo send-email --sendmail-cmd=./x.sh 0001.patch"],
+    ["git --no-pager send-email --header-cmd ./x.sh 0001.patch"],
+    ["git SEND-EMAIL --cc-cmd=./x.sh 0001.patch"],
+    ["git-send-email --to-cmd=./x.sh 0001.patch"],
+    ["/usr/libexec/git-core/git-send-email --sendmail-cmd ./x.sh 0001.patch"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git send-email --smtp-server=/tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server /tmp/x.sh 0001.patch"],
+    ["git send-email -smtp-server /tmp/x.sh 0001.patch"],
+    ["git send-email +smtp-server=/tmp/x.sh 0001.patch"],
+    ["git send-email --SMTP-Server=/tmp/x.sh 0001.patch"],
+    // Git for Windows takes a drive letter as the start of a path.
+    ["git send-email --smtp-server=C:x.exe 0001.patch"],
+    ["git send-email --smtp-server c:/x.exe 0001.patch"],
+    // git takes out --identity and --no-identity before it pairs an option with its value.
+    ["git send-email --smtp-server --identity=work /tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server -i work /tmp/x.sh 0001.patch"],
+    ["git send-email --smtp-server --no-identity /tmp/x.sh 0001.patch"],
+    // The last one counts.
+    ["git send-email --smtp-server=smtp.example.com --smtp-server /tmp/x.sh 0001.patch"],
+  ])("%s, whose server is a program's path", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git send-email --to=a@example.com 0001-fix.patch"],
+    ["git send-email --to a@example.com --cc b@example.com outgoing/"],
+    ["git send-email --to=a@example.com --cc=b@example.com --suppress-cc=all --dry-run -2"],
+    ["git send-email --annotate --compose --to=list@example.com --cover-letter -3"],
+    ["git send-email --from=me@example.com --subject=x --in-reply-to=id@example.com 0001.patch"],
+    ["git send-email --sender=me@example.com --to-cover --cc-cover 0001.patch"],
+    ["git send-email --no-header-cmd --no-to --no-cc 0001.patch"],
+    ["git send-email --no-thread --confirm=always --batch-size 10 --relogin-delay 5 0001.patch"],
+    ["git send-email -v2 --to=a@example.com origin/main.."],
+    [
+      "git send-email --smtp-server=smtp.example.com --smtp-server-port=587 --smtp-encryption=tls --smtp-user=me 0001.patch",
+    ],
+    // The word after the option is its value, a host, and a patch named by its path is a patch.
+    ["git send-email --smtp-server smtp.example.com /tmp/0001.patch"],
+    // Another subcommand's --to and --cc name addresses.
+    ["git format-patch --to=a@example.com --cc=b@example.com -3"],
+    ["git log --cc"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
 describe("Agent Lookout's own files and the folders above them", () => {
   const own = [
     "/Users/example/.agent-lookout/settings.json",

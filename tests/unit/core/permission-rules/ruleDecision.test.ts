@@ -428,6 +428,30 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
+  test("git send-email's options that run a command, and its server named by a program's path", () => {
+    const allowSendEmail = rule({ decision: "allow", tool: "Bash", command: "git send-email:*" });
+    for (const command of [
+      "git send-email --sendmail-cmd=./x.sh 0001.patch",
+      "git send-email --to-cm ./x.sh 0001.patch",
+      "git send-email -cc-cmd ./x.sh 0001.patch",
+      "git send-email +he=./x.sh 0001.patch",
+      "git send-email --h=./x.sh 0001.patch",
+      "git send-email --smtp-server=/tmp/x.sh 0001.patch",
+      "git send-email --smtp-server --identity=work /tmp/x.sh 0001.patch",
+    ]) {
+      expect(decideByRules([allowSendEmail], bash(command)), command).toBeNull();
+    }
+    for (const command of [
+      "git send-email --to=a@example.com 0001-fix.patch",
+      "git send-email --to a@example.com --cc b@example.com outgoing/",
+      "git send-email --smtp-server=smtp.example.com --smtp-server-port=587 0001.patch",
+    ]) {
+      expect(decideByRules([allowSendEmail], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

@@ -388,13 +388,74 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["rebase", "x"],
 ]);
 
+/** The git subcommand whose options are read by Perl's rules, not git's (`SEND_EMAIL_COMMANDS`). */
+const SEND_EMAIL = "send-email";
+
+/**
+ * git send-email's options that run the command given to them, each with the
+ * shortest start of its name that git takes for it: `--sendmail-cmd`,
+ * `--to-cmd`, `--cc-cmd` and `--header-cmd`. send-email is a Perl script,
+ * which reads a long name after `--`, `-` or `+`, in any capitals, and any
+ * start of it that no other option shares, so `+SENDM=./x` is
+ * `--sendmail-cmd`. A shorter start is another option, as `--to` and `--cc`
+ * are, which name addresses, or one git passes on to `git format-patch`,
+ * which refuses it. `h` alone asks for help, but with a value, as in
+ * `--h=./x`, it is `--header-cmd`.
+ */
+const SEND_EMAIL_COMMANDS: ReadonlyMap<string, string> = new Map([
+  ["cc-cmd", "cc-cm"],
+  ["header-cmd", "h"],
+  ["sendmail-cmd", "sendm"],
+  ["to-cmd", "to-cm"],
+]);
+
+/**
+ * git send-email's mail server, which it runs as its mail program when it is
+ * a program's path (`PROGRAM_PATH`), as in `--smtp-server=/usr/sbin/sendmail`,
+ * and otherwise reaches over the network. git takes it by its whole name
+ * only, as any start of it is a start of `--smtp-server-port` too.
+ */
+const SEND_EMAIL_SERVER = "smtp-server";
+
+/** A path git send-email runs as a program: from `/`, or from a drive letter, as Git for Windows reads `C:x.exe`. */
+const PROGRAM_PATH = /^(?:\/|[A-Za-z]:)/;
+
+/** What begins a long option of git send-email: dashes or a `+`. */
+const SEND_EMAIL_START = /^(?:-+|\+)/;
+
+/**
+ * Whether the word at `index` is one of git send-email's options that run a
+ * command (`SEND_EMAIL_COMMANDS`), or its server named by a program's path
+ * (`SEND_EMAIL_SERVER`), after `=` or as the next word. git takes
+ * `--identity`, its value and `--no-identity` out of the words before it
+ * pairs an option with the word after it, so when that word is an option,
+ * any later word that is a program's path counts, which refuses more than it
+ * must.
+ */
+function sendEmailRunsAt(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  if (!SEND_EMAIL_START.test(word)) return false;
+  const [written = "", ...value] = word.replace(SEND_EMAIL_START, "").split("=");
+  const name = written.toLowerCase();
+  for (const [option, shortest] of SEND_EMAIL_COMMANDS) {
+    if (name.startsWith(shortest) && option.startsWith(name)) return true;
+  }
+  if (name !== SEND_EMAIL_SERVER) return false;
+  if (value.length > 0) return PROGRAM_PATH.test(value.join("="));
+  const next = words[index + 1];
+  if (next !== undefined && !SEND_EMAIL_START.test(next)) return PROGRAM_PATH.test(next);
+  return words.slice(index + 1).some((later) => PROGRAM_PATH.test(later));
+}
+
 /**
  * Whether a command's words hold an option through which its program runs
  * another, whole or shortened as the program takes it, for npm after any
  * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
- * is empty; or, for go, a word that names a program its linker runs (`GO_LINKER`).
- * A git subcommand is found wherever its word is, in any capitals, and in a
- * program named for it, such as `git-clone`, which refuses more than it must.
+ * is empty; for git send-email, as Perl reads its options
+ * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
+ * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
+ * capitals, and in a program named for it, such as `git-clone`, which
+ * refuses more than it must.
  */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
@@ -404,12 +465,20 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   if (program === undefined) return false;
   const options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
   const shortened = TAKES_A_SHORTENED_OPTION[program];
-  const lettersOf = (word: string) =>
-    program === "git" ? (GIT_LETTERS_THAT_RUN_A_PROGRAM.get(word.toLowerCase()) ?? "") : "";
-  let letters = lettersOf(named.replace(/^git-/, ""));
-  return rest.some((word) => {
-    letters += lettersOf(word);
+  // What the git subcommands named so far bring: their letters, and send-email's options.
+  let letters = "";
+  let sendEmail = false;
+  const reach = (word: string) => {
+    if (program !== "git") return;
+    const subcommand = word.toLowerCase();
+    letters += GIT_LETTERS_THAT_RUN_A_PROGRAM.get(subcommand) ?? "";
+    sendEmail ||= subcommand === SEND_EMAIL;
+  };
+  reach(named.replace(/^git-/, ""));
+  return rest.some((word, index) => {
+    reach(word);
     if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
+    if (sendEmail && sendEmailRunsAt(rest, index)) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
     const [written = ""] = bare.split("=");
