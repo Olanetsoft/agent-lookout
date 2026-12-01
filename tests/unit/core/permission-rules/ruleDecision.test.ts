@@ -465,6 +465,34 @@ describe("an allow rule never answers a command that could change the rules", ()
     expect(decideByRules([allowInit], bash("git init repo"))).toMatchObject({ decision: "allow" });
   });
 
+  test("git filter-branch's filters, git daemon's hook and git instaweb's server and browser", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["git filter-branch:*", "git filter-branch --tree-filter ./x.sh HEAD"],
+      ["git filter-branch:*", "git filter-branch -f --msg-filter ./x.sh -- --all"],
+      ["git filter-branch:*", "git filter-branch --setup ./x.sh HEAD"],
+      ["git daemon:*", "git daemon --access-hook=./x.sh --export-all /srv/git"],
+      ["git instaweb:*", "git instaweb --httpd=./x.sh"],
+      ["git instaweb:*", "git instaweb --ht ./x.sh"],
+      ["git instaweb:*", "git instaweb -ld ./x.sh"],
+      ["git instaweb:*", "git instaweb --browser=./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["git filter-branch:*", "git filter-branch --subdirectory-filter lib -- --all"],
+      ["git filter-branch:*", "git filter-branch -f --prune-empty -- --all"],
+      ["git daemon:*", "git daemon --reuseaddr --base-path=/srv/git --export-all /srv/git"],
+      ["git instaweb:*", "git instaweb --local --port 4321"],
+      ["git instaweb:*", "git instaweb --stop"],
+      ["git merge:*", "git merge --commit main"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

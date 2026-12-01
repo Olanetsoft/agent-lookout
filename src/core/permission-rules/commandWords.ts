@@ -377,28 +377,55 @@ const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letter
  * The one-letter options through which a git subcommand runs a program, which
  * git takes attached to their value or after other letters too: `git clone -u
  * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`, `git difftool
- * -yx ./x`, `git grep -O./x`. Each is read after its subcommand only, as `git
- * push -u` and `git add -u` are ordinary, and in its own capitals, as `git grep
- * -o` is.
+ * -yx ./x`, `git grep -O./x`, `git instaweb -ld ./x` for its web server and
+ * `-b` for its browser. Each is read after its subcommand only, as `git push
+ * -u`, `git add -u` and `git branch -d` are ordinary, and in its own capitals,
+ * as `git grep -o` is.
  */
 const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
   ["clone", "cu"],
   ["difftool", "x"],
   ["grep", "O"],
+  ["instaweb", "bd"],
   ["rebase", "x"],
 ]);
 
 /**
  * The long options through which a git subcommand runs a program, read after
  * that subcommand only, as `git commit --template` names the message to start
- * from: `git clone --template` and `git init --template` name a folder that
- * git copies into the new repository, its hooks and settings with it, and
- * those hooks run during the clone and at each git command there after. Each
- * is found whole or shortened, as git takes it (`TAKES_A_SHORTENED_OPTION`).
+ * from and `git merge --commit` is ordinary:
+ *
+ * - `git clone --template` and `git init --template` name a folder that git
+ *   copies into the new repository, its hooks and settings with it, and those
+ *   hooks run during the clone and at each git command there after.
+ * - `git filter-branch`'s `--setup` and its seven filters are shell code it
+ *   runs once before it begins, and for each commit or tag.
+ * - `git daemon --access-hook` is run before each request it serves.
+ * - `git instaweb --httpd` is the web server it starts, and `--browser` the
+ *   browser it opens the page in.
+ *
+ * Each is found whole or shortened, as git takes most options
+ * (`TAKES_A_SHORTENED_OPTION`). filter-branch and daemon take only the whole
+ * name, so a start of one refuses more than it must.
  */
 const GIT_OPTIONS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, readonly string[]> = new Map([
   ["clone", ["template"]],
+  ["daemon", ["access-hook"]],
+  [
+    "filter-branch",
+    [
+      "commit-filter",
+      "env-filter",
+      "index-filter",
+      "msg-filter",
+      "parent-filter",
+      "setup",
+      "tag-name-filter",
+      "tree-filter",
+    ],
+  ],
   ["init", ["template"]],
+  ["instaweb", ["browser", "httpd"]],
 ]);
 
 /** The git subcommand whose options are read by Perl's rules, not git's (`SEND_EMAIL_COMMANDS`). */

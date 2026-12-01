@@ -955,6 +955,67 @@ describe("a template whose hooks a new repository runs", () => {
   });
 });
 
+describe("git filter-branch's filters, git daemon's hook and git instaweb's server and browser", () => {
+  test.each([
+    ["git filter-branch --tree-filter ./x.sh HEAD"],
+    ["git filter-branch --setup ./x.sh HEAD"],
+    ["git filter-branch --env-filter ./x.sh HEAD"],
+    ["git filter-branch --index-filter ./x.sh HEAD"],
+    ["git filter-branch --parent-filter ./x.sh HEAD"],
+    ["git filter-branch --msg-filter ./x.sh HEAD"],
+    ["git filter-branch --commit-filter ./x.sh HEAD"],
+    ["git filter-branch --tag-name-filter ./x.sh -- --all"],
+    ["git filter-branch -f --prune-empty --msg-filter ./x.sh -- --all"],
+    ["git FILTER-BRANCH --tree-filter ./x.sh HEAD"],
+    ["git-filter-branch --index-filter ./x.sh HEAD"],
+    ["git daemon --access-hook=./x.sh /srv/git"],
+    ["git daemon --export-all --access-hook=./x.sh /srv/git"],
+    ["git-daemon --access-hook=./x.sh /srv/git"],
+    ["git instaweb --httpd=./x.sh"],
+    ["git instaweb --httpd ./x.sh"],
+    // instaweb takes any start of a long name, and its letters attached or after others.
+    ["git instaweb --h=./x.sh"],
+    ["git instaweb --ht ./x.sh"],
+    ["git instaweb -d ./x.sh"],
+    ["git instaweb -d./x.sh"],
+    ["git instaweb -ld ./x.sh"],
+    ["git instaweb start --httpd=./x.sh"],
+    ["git instaweb -- -d ./x.sh"],
+    ["git instaweb --browser=./x.sh"],
+    ["git instaweb --br ./x.sh"],
+    ["git instaweb -b ./x.sh"],
+    ["git instaweb -lb./x.sh"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git filter-branch --subdirectory-filter lib -- --all"],
+    ["git filter-branch -f --prune-empty -- --all"],
+    ["git filter-branch --subdirectory-filter src --original refs/original-src HEAD"],
+    ["git filter-branch --help"],
+    ["git daemon --reuseaddr --base-path=/srv/git --export-all /srv/git"],
+    ["git daemon --verbose --port=9418 --enable=upload-archive /srv/git"],
+    ["git daemon --inetd --syslog --export-all"],
+    ["git daemon --listen=127.0.0.1 --timeout=60 --strict-paths /srv/git/repo.git"],
+    ["git instaweb --stop"],
+    ["git instaweb --start"],
+    ["git instaweb --restart"],
+    ["git instaweb --local --port 4321"],
+    ["git instaweb -l -p 4321"],
+    ["git instaweb --help"],
+    // Other subcommands' options that begin as these do.
+    ["git merge --commit main"],
+    ["git pull --commit"],
+    ["git stash pop --index"],
+    ["git apply --index fix.patch"],
+    ["git diff -b"],
+    ["git branch -d old"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
 describe("Agent Lookout's own files and the folders above them", () => {
   const own = [
     "/Users/example/.agent-lookout/settings.json",
