@@ -927,10 +927,11 @@ interface Part {
  * finds it. An end that is escaped, quoted or inside backticks does not
  * count, nor a `}` inside another `${ }` or a `$( )` in double quotes, nor a
  * `)` that ends its own `(`. A `{` alone opens no other `${ }`, a `}` inside
- * a `$( )` outside double quotes ends one, and a `)` inside a `${ }` ends
- * arithmetic: where shells differ, the sooner end leaves more of the line
- * to be read. A single quote in a `${ }` is one inside double quotes too, as
- * bash reads it. One left open runs to the end of the line.
+ * a `$( )` outside double quotes ends one, a `)` inside a `${ }` ends
+ * arithmetic, and a single quote in a `${ }` is one inside double quotes
+ * too, as bash reads them. zsh reads each of these otherwise
+ * (`zshPastPart`), and a line with one is read both ways. One left open runs
+ * to the end of the line.
  */
 function pastPart(command: string, from: number, end: "}" | ")"): number {
   const parts: Part[] = [{ end, open: 0 }];
@@ -977,39 +978,75 @@ function pastSingleQuote(command: string, at: number, ansi: boolean): number {
 /** The shell a line is read as: the bash a Mac comes with, 3.2, or zsh, the shell a Mac's Terminal opens. */
 type Shell = "bash" | "zsh";
 
-/** A part of a line that `zshPastPart` is inside: `Part`, and whether a single quote is a plain character in it. */
+/** A part of a line that `zshPastPart` is inside: `Part`, and how zsh reads the quotes and `case` in it. */
 interface ZshPart extends Part {
+  /** Whether a single quote and `$'` are plain characters in it: inside double quotes and in arithmetic. */
   plainQuotes: boolean;
+  /** Whether it is arithmetic, in which a double quote is a plain character too. */
+  math: boolean;
+  /** In a `$( )`, the `case` commands open in it, in which a `)` ends a pattern. */
+  cases: number;
+}
+
+function zshPart(end: string, plainQuotes: boolean, math = false): ZshPart {
+  return { end, open: 0, plainQuotes, math, cases: 0 };
+}
+
+/** What ends a word, for a `case` or an `esac` in a `$( )`. */
+const WORD_END = /[\s;&|()<>]/u;
+
+/** Whether a `$( )` that zsh reads has a `case` begin at `at`, or an `esac` that ends one: +1, -1 or 0. */
+function caseAt(command: string, at: number, part: ZshPart): number {
+  const word = command.startsWith("case", at)
+    ? "case"
+    : command.startsWith("esac", at)
+      ? "esac"
+      : "";
+  if (word === "" || !WORD_END.test(command[at + 4] ?? " ")) return 0;
+  if (word === "esac") return part.cases > 0 && WORD_END.test(command[at - 1] ?? " ") ? -1 : 0;
+  // A `case` only where a command begins.
+  let before = at - 1;
+  while (command[before] === " " || command[before] === "\t") before -= 1;
+  return "(;&|\n".includes(command[before] ?? "\n") ? 1 : 0;
 }
 
 /**
- * `pastPart` for a `${ }`, as zsh finds its end: inside double quotes, and
- * in a `${ }` there, a single quote and `$'` are plain characters, and a
- * `$( )` is passed over whole, with the quotes and parentheses in it.
+ * `pastPart` as zsh finds the end of a `${ }`, or of arithmetic, `(( ))` or
+ * `$(( ))`, whose `first` part says which. In arithmetic and inside double
+ * quotes, a `${ }` there among them, a single quote and `$'` are plain
+ * characters, and in arithmetic a double quote too. A `${ }` holds its own
+ * `)`, and a `$( )` is passed over whole, with its quotes, its parentheses
+ * and the patterns of a `case` in it.
  */
 function zshPastPart(command: string, from: number, first: ZshPart): number {
   const parts: ZshPart[] = [first];
-  const push = (end: string, plainQuotes: boolean) => parts.push({ end, open: 0, plainQuotes });
   let at = from;
   while (at < command.length) {
     const part = parts.at(-1) as ZshPart;
     const char = command[at] as string;
     const next = command[at + 1];
+    if (part.end === ")" && !part.math) part.cases += caseAt(command, at, part);
     at += 1;
     if (char === "\\") at += 1;
-    else if (char === part.end && part.open === 0) {
+    else if (char === part.end && part.open === 0 && part.cases === 0) {
       parts.pop();
       if (parts.length === 0) return at;
     } else if (part.end === "`") continue;
-    else if (char === "`") push("`", false);
-    else if (char === "$" && (next === "{" || next === "(")) {
-      push(next === "{" ? "}" : ")", next === "{" && part.plainQuotes);
+    else if (char === "`") parts.push(zshPart("`", false));
+    else if (char === "$" && next === "{") {
+      parts.push(zshPart("}", part.plainQuotes));
       at += 1;
-    } else if (char === '"') push('"', true);
-    else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
+    } else if (char === "$" && next === "(") {
+      // `$((` as arithmetic, with its second `(` open.
+      const math = command[at + 1] === "(";
+      parts.push({ ...zshPart(")", math, math), open: math ? 1 : 0 });
+      at += math ? 2 : 1;
+    } else if (char === '"') {
+      if (!part.math) parts.push(zshPart('"', true));
+    } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
       at = pastSingleQuote(command, at, char === "$");
     } else if (part.end === ")" && char === "(") part.open += 1;
-    else if (part.end === ")" && char === ")") part.open -= 1;
+    else if (part.end === ")" && char === ")" && part.open > 0) part.open -= 1;
   }
   return command.length;
 }
@@ -1061,7 +1098,7 @@ interface Reading {
   commands: string[][];
   /** The words to read as lines of their own, after a program that runs another. */
   runLines: string[];
-  /** Whether the line holds a `${ }`, which zsh may end elsewhere than bash. */
+  /** Whether the line holds a `${ }` or arithmetic, which zsh may end elsewhere than bash. */
   zshMayDiffer: boolean;
 }
 
@@ -1125,10 +1162,14 @@ function readAs(command: string, shell: Shell): Reading {
   /**
    * Where arithmetic whose `((` is just before `from` ends, at the `)` of its
    * second `(`, or -1 when no second `)` follows that one, and it is
-   * subshells, as bash tells them apart.
+   * subshells, as the shell tells them apart.
    */
   const arithmeticEnd = (from: number) => {
-    const end = pastPart(command, from, ")");
+    zshMayDiffer = true;
+    const end =
+      shell === "bash"
+        ? pastPart(command, from, ")")
+        : zshPastPart(command, from, zshPart(")", true, true));
     return command[end] === ")" ? end - 1 : -1;
   };
   /** Opens a `$( )`, or a `$(( ))`, whose text is arithmetic, and goes past its opening. */
@@ -1145,6 +1186,8 @@ function readAs(command: string, shell: Shell): Reading {
   };
   /** Whether the text being read is arithmetic, in which `<<` shifts and `#` is no comment. */
   const inArithmetic = () => at < frame.arithmeticTo;
+  /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
+  const plainQuote = () => shell === "zsh" && inArithmetic();
   /** Ends the innermost `$( )`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
   const close = (to: number) => {
     endCommand();
@@ -1159,7 +1202,7 @@ function readAs(command: string, shell: Shell): Reading {
     const end =
       shell === "bash"
         ? pastPart(command, at + 2, "}")
-        : zshPastPart(command, at + 2, { end: "}", open: 0, plainQuotes: frame.quoted });
+        : zshPastPart(command, at + 2, zshPart("}", frame.quoted || inArithmetic()));
     const to = inArithmetic() ? Math.min(end, frame.arithmeticTo) : end;
     add(command.slice(at, to));
     at = to;
@@ -1210,16 +1253,16 @@ function readAs(command: string, shell: Shell): Reading {
     if (char === "\\") {
       if (next !== undefined && next !== "\n") add(next);
       at += 2;
-    } else if (char === "'") {
+    } else if (char === "'" && !plainQuote()) {
       const quoteEnd = command.indexOf("'", at + 1);
       const stop = quoteEnd === -1 ? command.length : quoteEnd;
       add(command.slice(at + 1, stop));
       at = stop + 1;
-    } else if (char === '"' || (char === "$" && next === '"')) {
+    } else if ((char === '"' || (char === "$" && next === '"')) && !plainQuote()) {
       add("");
       frame.quoted = true;
       at += char === "$" ? 2 : 1;
-    } else if (char === "$" && next === "'") {
+    } else if (char === "$" && next === "'" && !plainQuote()) {
       // ANSI-C quotes, in which a backslash keeps the character after it.
       let text = "";
       at += 2;

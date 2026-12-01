@@ -253,6 +253,28 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("arithmetic that zsh ends past a ) in ${ } or $( ), or a case pattern there, is read as arithmetic too", () => {
+    for (const command of [
+      'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force',
+      'x=1; echo "$(( ${x%)} << 2 ))"\nFOO="a b" git push --force',
+      'echo $(( $(case 1 in 1) echo 1;; esac) << 2 ))\nFOO="a b" git push --force',
+      'echo $(( $(echo ${x%)}) << 2 ))\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a quote in arithmetic, a plain character to zsh, does not run to the end of the line", () => {
+    for (const command of [
+      'x=1; (( y = 1 \' )); FOO="a b" git push --force',
+      'x=1; (( y = " << 2 )); FOO=a\\ b git push --force',
+      'x=1; (( y = $\' << 2 ))\nFOO="a b" git push --force',
+      'echo "${B:-a\'b$(("))}" && FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("a here-document still begins inside $( ) in arithmetic, after the arithmetic, and in (( or $(( with no )) to end it, which are subshells", () => {
     for (const command of [
       "echo $(($(cat <<EOF\ngit push\nEOF\n) + 1))",
@@ -426,6 +448,9 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["git push --force:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
     ["git push --force:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
     ["git push --force:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
+    // After arithmetic that zsh ends past a ) in ${ }, and a quote zsh takes as a plain character there.
+    ["git push --force:*", 'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force'],
+    ["git push --force:*", 'x=1; (( y = 1 \' )); FOO="a b" git push --force'],
     // After an apostrophe in ${ } inside double quotes, which zsh runs past.
     ["git push --force:*", 'echo "${B:-it\'s}"; FOO="a b" git push --force'],
     [
