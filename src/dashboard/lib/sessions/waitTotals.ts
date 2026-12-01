@@ -136,10 +136,13 @@ export function coverageNote(waits: WaitsResponse): string {
 }
 
 /**
- * When the collector's today, which began at `from`, ends. When the tab's own
- * day began at that moment too, as in a tab in the zone Agent Lookout started
- * in, it ends at the tab's next midnight, 23 or 25 hours on where the clocks
- * change that day. Otherwise it is taken to end a day after it began.
+ * When the collector's today, which began at `from`, is taken to end. When the
+ * tab's own day began at that moment too, it is the tab's next midnight, which
+ * is shorter or longer than a day where the tab's clocks change that day. In a
+ * tab in the zone Agent Lookout started in, that is the collector's own next
+ * midnight. In a tab in another zone whose day began at the same moment, it is
+ * off on a day when the clocks change in one of the two zones and not the
+ * other. Otherwise today is taken to end a day after it began.
  */
 function endOfToday(from: number): number {
   if (startOfDay(from) !== from) return from + DAY_MS;
@@ -153,12 +156,13 @@ function endOfToday(from: number): number {
  * The totals as they stand at `at`, a moment after the answer: each wait still
  * open has gone on, and Agent Lookout gone on measuring, for the time since.
  * The page asks every 30 seconds, and the hero and Last hour move each second,
- * so between answers this moves with them. Past the collector's next midnight,
- * whatever the tab's zone, it waits for the next answer, which begins the new
- * day. In a tab whose own day begins at another moment, that midnight is taken
- * as a day after today's began, so on a day of 25 hours, where the collector's
- * clocks go back, the figures move only with each answer in its last hour, and
- * on one of 23 they go on past midnight until the next answer.
+ * so between answers this moves with them. Past the end of today as
+ * `endOfToday` takes it, it waits for the next answer, which begins the new
+ * day. In a tab in the zone Agent Lookout started in, that end is the
+ * collector's next midnight. In a tab in another zone it can be off on a day
+ * the clocks change: where it comes before the collector's midnight, the
+ * figures move only with each answer for the rest of the day, and where it
+ * comes after, they go on past midnight until the next answer.
  */
 export function waitsAt(waits: WaitsResponse, at: number): WaitsResponse {
   const gone = at - waits.at;
