@@ -63,7 +63,7 @@ const jump = (sessionId: string) =>
   });
 
 test("every route the dashboard reads is answered, in a shape it reads", async () => {
-  // The page's own version, so Settings never asks for a reload in the tour.
+  // The page's own version, so no view asks for a reload in the tour.
   expect(await json("/api/health")).toEqual({
     status: 200,
     body: { ok: true, version: __APP_VERSION__ },

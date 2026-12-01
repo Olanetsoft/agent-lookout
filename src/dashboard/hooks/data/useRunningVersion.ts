@@ -5,6 +5,9 @@ import { apiRequest } from "@dashboard/lib/api/apiHost";
 /** A read is not left waiting on an app that has stopped answering. */
 const HEALTH_TIMEOUT_MS = 4_000;
 
+/** How long after a read that got no answer the version is read again, until one does. */
+export const RUNNING_VERSION_RETRY_MS = 5_000;
+
 /**
  * A version as a release names it, such as `0.2.32`, and nothing longer. It
  * starts with a digit: Agent Lookout says `unknown` when it cannot read its own.
@@ -35,19 +38,27 @@ export async function fetchRunningVersion(): Promise<string | null> {
  * page once it has been updated and started again with the page open. Read
  * when the component mounts and again when `startedAt` changes: the start of
  * the run the page's history is of, which is new when Agent Lookout has been
- * started again. Null before the first answer, and a read that gets none
- * keeps the version last read.
+ * started again. A read that gets no answer keeps the version last read, and
+ * is made again a few seconds later, until one gets an answer. Null before the
+ * first answer.
  */
 export function useRunningVersion(startedAt: number | null): string | null {
   const [version, setVersion] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
-    void fetchRunningVersion().then((answer) => {
-      if (current && answer !== null) setVersion(answer);
-    });
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      void fetchRunningVersion().then((answer) => {
+        if (!current) return;
+        if (answer !== null) setVersion(answer);
+        else again = setTimeout(read, RUNNING_VERSION_RETRY_MS);
+      });
+    };
+    read();
     return () => {
       current = false;
+      clearTimeout(again);
     };
   }, [startedAt]);
 

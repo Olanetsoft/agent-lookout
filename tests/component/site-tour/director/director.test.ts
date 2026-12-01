@@ -207,6 +207,8 @@ test("every scene and step lands as it says, played forward and then back", asyn
     // The Mac app's window, held still.
     expect(document.documentElement.dataset.host, label).toBe(scene.app ? "app" : undefined);
     expect(clock.held, label).toBe(scene.app === true);
+    // The tour's Agent Lookout is the page's own version, so no view says to reload.
+    expect(document.querySelector('[data-slot="version-notice"]'), label).toBeNull();
   }
 }, 60_000);
 
