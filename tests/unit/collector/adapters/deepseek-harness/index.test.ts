@@ -981,6 +981,48 @@ describe("its caps", () => {
     });
   });
 
+  test(`a session's own wait puts none of its subagents' logs ahead of another session's subagent at work`, async () => {
+    const files = memoryFiles();
+    const clock = handClock();
+    plain(
+      files,
+      headerLine() +
+        batch(
+          line.turnStart(0, T),
+          line.toolCall(1, T + 1, "call_1", "bash"),
+          line.approvalAsked(2, T + 2),
+        ),
+      { mtimeMs: NOW - MINUTE },
+    );
+    // Its subagents, all ended, written long before.
+    for (let n = 0; n < MAX_CHILD_LOGS; n++) {
+      const id = sessionIdOf(n + 500);
+      plain(files, childHeaderLine(id) + batch(...endedTurn(0, STARTED_AT)), {
+        id,
+        mtimeMs: NOW - 50 * MINUTE - n * 10,
+      });
+    }
+    // Another session, idle itself, whose one subagent is at work.
+    const other = sessionIdOf(400);
+    const worker = sessionIdOf(401);
+    plain(files, headerLine({ id: other }) + batch(...endedTurn(0, T)), {
+      id: other,
+      mtimeMs: NOW - 3 * MINUTE,
+    });
+    plain(files, childHeaderLine(worker, other) + batch(line.turnStart(0, T)), {
+      id: worker,
+      mtimeMs: NOW - 5 * SECOND,
+    });
+    const adapter = deepseekHarnessAdapterFor(files, { now: clock.now, ps: nodeRuns() });
+    const both = [
+      { id: ID, status: "needs-you" },
+      { id: `deepseek-harness:${other}`, status: "working" },
+    ];
+    expect((await adapter.poll()).sessions).toMatchObject(both);
+    clock.advance(10 * SECOND);
+    expect((await adapter.poll()).sessions).toMatchObject(both);
+  });
+
   test(`reads at most ${MAX_CHILD_LOGS} subagents' logs past their first line`, async () => {
     const files = memoryFiles();
     plain(files, headerLine() + batch(...endedTurn(0, T)));

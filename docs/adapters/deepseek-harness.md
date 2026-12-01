@@ -71,7 +71,7 @@ A session is `<sessions>/<project folder>/<session folder>/<log>` (`persistence/
 - Never opened, and never looked up: `session.lock`, which DeepSeek Harness holds a lock on while a program owns the session (`persistence/lease.ts:19`, `:91-106`), the temporary files `<log>.<12 hex>.tmp` and `session.migration.<16 hex>.jsonl[.zstd].tmp` (`persistence/index.ts:1361-1371`; `persistence/generation.ts:728`, its suffix from `:652`), every other generation, and any other name.
 - Without Zstandard, a compressed log is looked up only to be counted, and never opened.
 
-Of the logs found, at most 400 a poll have their first line read, newest first, and the rest on the next poll. The newest 200 sessions that are not a subagent's are shown. The newest 200 logs of the subagents of the sessions shown, through their parents up to 16 deep, are read past their first line. Every other subagent's log is read no further than its first line. A session that needed you at the last poll, and its subagents' logs, come first in each, so newer sessions do not push its wait out.
+Of the logs found, at most 400 a poll have their first line read, newest first, and the rest on the next poll. The newest 200 sessions that are not a subagent's are shown. The newest 200 logs of the subagents of the sessions shown, through their parents up to 16 deep, are read past their first line. Every other subagent's log is read no further than its first line. A session that needed you at the last poll comes first among the sessions, and a subagent's log whose wait held its session there first among the subagents' logs, so newer logs do not push a wait out.
 
 ## The log
 
