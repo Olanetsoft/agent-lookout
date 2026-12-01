@@ -863,8 +863,19 @@ export function looseCommandWords(command: string): string[][] {
  */
 const SETTING = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
+/** A variable's name, which an array's subscript may follow, as in `A[1]=…`. */
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /** The words passed over before a command in the second reading: those of the first, and a group's braces. */
 const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
+
+/**
+ * The shell's words after which bash 3.2 takes a `time` as its own word,
+ * which times the command after it, as it does at the start of a command
+ * after `;`, `&`, `&&`, `||`, `(` or a line break. After `|`, `!`, `if`,
+ * `while` or a variable set, `time` is the name of a program.
+ */
+const WORDS_BEFORE_TIME: readonly string[] = ["{", "do", "then", "else"];
 
 /** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
 const MOST_READINGS_INSIDE = 8;
@@ -877,7 +888,7 @@ const MOST_READINGS_INSIDE = 8;
  */
 const READ_ALREADY = "$()";
 
-/** A command being read: the line's own, or one inside `$( )`, `<( )` or backticks. */
+/** A command being read: the line's own, or one inside `$( )`, `$[ ]`, `<( )` or backticks. */
 interface Frame {
   words: string[];
   /** Each of its words as it is read again, after a program that runs another. */
@@ -886,58 +897,574 @@ interface Frame {
   word: string | undefined;
   /** The word being read as it is read again, with `READ_ALREADY` for each substitution in it. */
   wordAgain: string;
+  /** Whether the word being read holds a quote or a backslash: a here-document whose end does joins none of its lines. */
+  quotedWord: boolean;
+  /**
+   * In the zsh reading, the `(` open in the word being read, which zsh
+   * reads as part of it, as a pattern's group, with the blanks, line breaks
+   * and `#` in it, though a `;`, `&` or `|` ends it.
+   */
+  group: number;
   /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
   next: "word" | "target" | "here" | "here-tabs";
-  /** What ends it: `)`, a backtick, or nothing for the line's own. */
+  /** What ends it: `)`, `]`, a backtick, or nothing for the line's own. */
   end: string;
   /** The subshells open in it, whose `)` does not end it. */
   open: number;
+  /** Where the arithmetic in it, `(( ))`, `$(( ))` or `$[ ]`, ends, at the first of its two `)` or its `]`, or -1 before any. */
+  arithmeticTo: number;
   /** Where it began in the line, for the word it is part of. */
   from: number;
   /** Whether it is inside double quotes. */
   quoted: boolean;
+  /** Which backslashes at the end of a line in a comment in it join the line to the next. */
+  joins: Joins;
+  /**
+   * Where the word being read goes on to, past spaces and the shell's
+   * operators: the `]` that ends an array's subscript, or where the frame
+   * ends when none does.
+   */
+  wordTo: number;
+  /**
+   * Where it ends: at the `)` at which bash ends a `$( )` or `<( )`, the
+   * backtick that ends backticks or the `]` of a `$[ ]`, or -1 where the line
+   * does not say.
+   */
+  closeAt: number;
+  /**
+   * Where it ends at the latest: at its own `closeAt`, or at that of the one
+   * it is inside, or at the `]` of the array's subscript it was opened in.
+   */
+  limit: number;
+  /** Whether its limit is the `]` of an array's subscript, where the frame it was opened in goes on. */
+  capped: boolean;
+  /** Whether the command being read has had a redirection, after which bash reads no array's subscript. */
+  redirected: boolean;
+  /** Whether a `time` as the next word of the command being read is the shell's own word (`WORDS_BEFORE_TIME`). */
+  timeWord: boolean;
+  /** Whether the last word of the command being read is the shell's own `time`, which `-p` may follow. */
+  afterTime: boolean;
+  /**
+   * Whether the command's words so far are only variables set, the shell's
+   * words that begin a command, and its `time` or `time -p`, after which bash
+   * reads an array's subscript.
+   */
+  settingsOnly: boolean;
 }
 
-function frameAt(end: string, from: number): Frame {
+function frameAt(end: string, from: number, closeAt: number, limit: number, joins: Joins): Frame {
   return {
     words: [],
     again: [],
     word: undefined,
     wordAgain: "",
+    quotedWord: false,
+    group: 0,
     next: "word",
     end,
     open: 0,
+    arithmeticTo: -1,
     from,
     quoted: false,
+    joins,
+    wordTo: -1,
+    closeAt,
+    limit,
+    capped: false,
+    redirected: false,
+    timeWord: true,
+    afterTime: false,
+    settingsOnly: true,
   };
+}
+
+/**
+ * A part of a line that `pastPart` is inside: what ends it, where its text
+ * begins, and in a `$( )` or `<( )` outside double quotes, and a `( )`
+ * inside one, where that `$( )` text begins, for its comments, or -1.
+ */
+interface Part {
+  end: string;
+  from: number;
+  comments: number;
+}
+
+/** What comes before a `#` that begins a comment inside a `$( )`, as bash 3.2 finds its end. */
+const BEFORE_A_COMMENT = /[ \t\n]/;
+
+/** What opens a pair inside a part that `)` or `]` ends, and for any other part nothing. */
+function opening(end: string): string {
+  return end === ")" ? "(" : end === "]" ? "[" : "";
+}
+
+/**
+ * Where one reading of a line found that parts of it end, by the kind of
+ * part and where its text begins: just past the end, or -1 when it does not
+ * end before `limit`. Each part is read once, so a line of `((` or `$[`
+ * many times over is read in a time that grows with its length alone.
+ */
+type PartEnds = Map<string, { to: number; limit: number }>;
+
+/** What `ends` says of where the part `key` names ends before `limit`, as `pastPart` answers, or undefined. */
+function knownEnd(ends: PartEnds, key: string, limit: number): number | undefined {
+  const found = ends.get(key);
+  if (found === undefined) return undefined;
+  if (found.to !== -1) return found.to <= limit ? found.to : -1;
+  return limit <= found.limit ? -1 : undefined;
+}
+
+/**
+ * Where a part of the line that begins at `from` ends, just past the `}` of
+ * a `${ }`, the `)` that ends a `$( )` or arithmetic or the `]` of `$[ ]`,
+ * as the bash a Mac comes with finds it, or -1 when it does not end before
+ * `limit`. An end that is escaped, quoted or inside backticks does not
+ * count, nor a `}` inside another `${ }` or a `$( )` in double quotes, nor a
+ * `)` or `]` that ends its own `(` or `[`. A `{` alone opens no other
+ * `${ }`, a `}` inside a `$( )` outside double quotes ends one, a `)`
+ * inside a `${ }` or a `$[ ]` ends a `$( )` or arithmetic, and a single
+ * quote in a `${ }` is one inside double quotes too, as bash reads them.
+ * zsh reads each of these otherwise (`zshPastPart`), the `{` outside double
+ * quotes only, and a line with one is read both ways. In a `$( )` or `<( )`
+ * outside double quotes, whose text begins at `comments`, a `#` there or
+ * after a space, a tab or a line break begins a comment to the end of its
+ * line, which a backslash before its line break joins to the next. Where
+ * each part inside ends is kept in `ends`, and read from there.
+ */
+function pastPart(
+  command: string,
+  from: number,
+  end: "}" | ")" | "]",
+  limit: number,
+  ends: PartEnds,
+  comments = -1,
+): number {
+  // A `#` that begins the text of a `$( )` is a comment there, and in a `( )` inside it is not.
+  const keyOf = (part: Part) => {
+    const first = part.comments === part.from && command[part.from] === "#";
+    return `${part.end}${part.comments === -1 ? "" : first ? "#!" : "#"}${part.from}`;
+  };
+  const parts: Part[] = [];
+  let at = from;
+  /** Enters a part whose text begins at `at`, or goes past it where its end is known: false when that is not before `limit`. */
+  const enter = (end: string, comments = -1): boolean => {
+    const part = { end, from: at, comments };
+    const to = knownEnd(ends, keyOf(part), limit);
+    if (to === undefined) parts.push(part);
+    else if (to === -1) return false;
+    else at = to;
+    return true;
+  };
+  /** Where the character after each backslash and line break taken out together is. */
+  const joined = new Set<number>();
+  let going = enter(end, comments);
+  while (going && parts.length > 0 && at < limit) {
+    const part = parts.at(-1) as Part;
+    const char = command[at] as string;
+    const next = at + 1 < limit ? command[at + 1] : undefined;
+    at += 1;
+    if (char === "\\") {
+      if (command[at] === "\n") joined.add(at + 1);
+      at += 1;
+    } else if (char === part.end) {
+      parts.pop();
+      ends.set(keyOf(part), { to: at, limit });
+    } else if (part.end === "`") continue;
+    else if (char === "#" && part.comments !== -1) {
+      const hash = joinedBack(at - 1, joined);
+      if (hash !== part.comments && !BEFORE_A_COMMENT.test(command[hash - 1] ?? "")) continue;
+      const lineEnd = lineFrom(command, at, "any").end;
+      at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
+    } else if (char === "`") going = enter("`");
+    else if (char === "$" && next === "{" && opening(part.end) === "") {
+      at += 1;
+      going = enter("}");
+    } else if (part.end === '"') {
+      if (char === "$" && (next === "(" || next === "[")) {
+        at += 1;
+        going = enter(next === "(" ? ")" : "]");
+      }
+    } else if (char === '"') going = enter('"');
+    else if (char === "'" || (char === "$" && next === "'")) {
+      at = pastSingleQuote(command, at, char === "$", limit);
+    } else if (char === opening(part.end)) going = enter(part.end, part.comments);
+  }
+  if (going && parts.length === 0) return at;
+  for (const part of parts) ends.set(keyOf(part), { to: -1, limit });
+  return -1;
+}
+
+/**
+ * Where a character at `at` stands as the shell reads the line, with the
+ * backslash and line break before it taken out where the shell takes them
+ * out together: `joined` holds where the character after each such pair is.
+ */
+function joinedBack(at: number, joined: ReadonlySet<number>): number {
+  let to = at;
+  while (joined.has(to)) to -= 2;
+  return to;
+}
+
+/**
+ * Just past the `'` that ends a single quote whose text begins at `at`, or
+ * after the `$` of `$'…'` when `ansi`, in which a backslash keeps the
+ * character after it, or past `limit` when none does before it.
+ */
+function pastSingleQuote(command: string, at: number, ansi: boolean, limit: number): number {
+  let to = ansi ? at + 1 : at;
+  while (to < limit && command[to] !== "'") to += ansi && command[to] === "\\" ? 2 : 1;
+  return to + 1;
+}
+
+/**
+ * Which backslashes at the end of a line join it to the next: any, as in a
+ * comment in a `$( )` outside double quotes that bash reads; one not escaped
+ * by another, after an even number of them, as in a here-document whose end
+ * is not quoted, in backticks and in a `$( )` inside double quotes that bash
+ * runs; or none, as in a comment elsewhere.
+ */
+type Joins = "any" | "odd" | "none";
+
+/**
+ * The line that begins at `at`, with each backslash and line break that
+ * `joins` takes out taken out, and where it ends: at its line break, or -1
+ * at the end of the command.
+ */
+function lineFrom(command: string, at: number, joins: Joins): { text: string; end: number } {
+  let text = "";
+  let from = at;
+  for (;;) {
+    const end = command.indexOf("\n", from);
+    if (end === -1) return { text: text + command.slice(from), end };
+    let backslashes = 0;
+    while (end - backslashes > from && command[end - backslashes - 1] === "\\") backslashes += 1;
+    const joined = joins === "any" ? backslashes > 0 : joins === "odd" && backslashes % 2 === 1;
+    if (!joined) return { text: text + command.slice(from, end), end };
+    text += command.slice(from, end - 1);
+    from = end + 1;
+  }
+}
+
+/** The shell a line is read as: the bash a Mac comes with, 3.2, or zsh, the shell a Mac's Terminal opens. */
+type Shell = "bash" | "zsh";
+
+/** What kind of part of a line `zshPastPart` is inside: what ends it, and how zsh reads the quotes in it. */
+interface ZshKind {
+  end: string;
+  /** Whether a single quote and `$'` are plain characters in it: inside double quotes and in arithmetic. */
+  plainQuotes: boolean;
+  /** Whether it is arithmetic, in which a double quote is a plain character too. */
+  math: boolean;
+}
+
+function zshPart(end: string, plainQuotes: boolean, math = false): ZshKind {
+  return { end, plainQuotes, math };
+}
+
+/** A here-document begun in a `$( )` that zsh reads: the word it ends at, whether its tabs are taken out, and how its lines join. */
+interface ZshHere {
+  end: string;
+  tabs: boolean;
+  joins: Joins;
+}
+
+/** A part of a line that `zshPastPart` is inside: its kind, where its text begins, and the `case` commands open in it. */
+interface ZshPart extends ZshKind {
+  from: number;
+  /** In a `$( )`, the `case` commands open in it, in which a `)` ends a pattern. */
+  cases: number;
+  /** In a `$( )`, and a `( )` inside one, the here-documents begun in it whose lines begin at its next line break. */
+  heres: ZshHere[];
+}
+
+/** What ends a word, for a `case` or an `esac` in a `$( )`. */
+const WORD_END = /[\s;&|()<>]/u;
+
+/** What comes before a `#` that begins a comment inside a `$( )`, as zsh reads it (`zshPastPart`). */
+const BEFORE_A_ZSH_COMMENT = /[ \t\n;&|]/;
+
+/**
+ * The here-document whose `<<` is just before `at` in a `$( )` that zsh
+ * reads, with the word it ends at, its quotes and backslashes taken out,
+ * and where that word ends, or undefined when no word follows.
+ */
+function zshHereAt(
+  command: string,
+  at: number,
+  limit: number,
+): { here: ZshHere; to: number } | undefined {
+  const tabs = command[at] === "-";
+  let to = tabs ? at + 1 : at;
+  while (command[to] === " " || command[to] === "\t") to += 1;
+  let end = "";
+  let quoted = false;
+  while (to < limit && !WORD_END.test(command[to] as string)) {
+    const char = command[to] as string;
+    if (char === "\\") {
+      end += command[to + 1] ?? "";
+      quoted = true;
+      to += 2;
+    } else if (char === "'" || char === '"') {
+      const close = command.indexOf(char, to + 1);
+      const stop = close === -1 || close >= limit ? limit : close;
+      end += command.slice(to + 1, stop);
+      quoted = true;
+      to = stop + 1;
+    } else {
+      end += char;
+      to += 1;
+    }
+  }
+  if (end === "" && !quoted) return undefined;
+  return { here: { end, tabs, joins: quoted ? "none" : "odd" }, to: Math.min(to, limit) };
+}
+
+/** The shell's words after which a command begins, so a `case` after one begins a `case` command. */
+const WORDS_BEFORE_A_CASE: readonly string[] = WORDS_BEFORE_A_COMMAND.filter(
+  (word) => word !== "}",
+);
+
+/** Whether a `$( )` that zsh reads has a `case` begin at `at`, or an `esac` that ends one: +1, -1 or 0. */
+function caseAt(command: string, at: number, part: ZshPart): number {
+  const word = command.startsWith("case", at)
+    ? "case"
+    : command.startsWith("esac", at)
+      ? "esac"
+      : "";
+  if (word === "" || !WORD_END.test(command[at + 4] ?? " ")) return 0;
+  if (word === "esac") return part.cases > 0 && WORD_END.test(command[at - 1] ?? " ") ? -1 : 0;
+  // A `case` only where a command begins: after `(`, `;`, `&`, `|` or a line break, past any of
+  // the shell's words that begin a command, such as `then` or `{`.
+  let before = at - 1;
+  for (;;) {
+    while (command[before] === " " || command[before] === "\t") before -= 1;
+    if ("(;&|\n".includes(command[before] ?? "\n")) return 1;
+    let start = before;
+    while (start > 0 && !WORD_END.test(command[start - 1] as string)) start -= 1;
+    if (!WORDS_BEFORE_A_CASE.includes(command.slice(start, before + 1))) return 0;
+    before = start - 1;
+  }
+}
+
+/**
+ * `pastPart` as zsh finds the end of a `${ }`, or of arithmetic, `(( ))`,
+ * `$(( ))` or `$[ ]`, whose `first` kind of part says which. In arithmetic
+ * and inside double quotes, a `${ }` there among them, a single quote and
+ * `$'` are plain characters, and in arithmetic a double quote too. A `${ }`
+ * holds its own `)`, and elsewhere a `{` in it opens a pair of braces that
+ * its next `}` ends, as in `${B:-{}x}`. A `$( )` is passed over whole, with
+ * its quotes, its parentheses, the arithmetic and the patterns of a `case`
+ * in it, its comments and its here-documents' lines.
+ */
+function zshPastPart(
+  command: string,
+  from: number,
+  first: ZshKind,
+  limit: number,
+  ends: PartEnds,
+): number {
+  const keyOf = (part: ZshPart) =>
+    `${part.end}${part.plainQuotes ? "q" : ""}${part.math ? "m" : ""}${part.from}`;
+  const parts: ZshPart[] = [];
+  let at = from;
+  /** Enters a part whose text begins at `at`, or goes past it where its end is known: false when that is not before `limit`. */
+  const enter = (kind: ZshKind | ZshPart): boolean => {
+    // A `( )` inside a `$( )` shares its here-documents.
+    const part: ZshPart = { heres: [], ...kind, from: at, cases: 0 };
+    const to = knownEnd(ends, keyOf(part), limit);
+    if (to === undefined) parts.push(part);
+    else if (to === -1) return false;
+    else at = to;
+    return true;
+  };
+  /**
+   * Whether a `#` at `hash` in a `$( )` begins a comment: at the start of its
+   * text, or after a space, a tab, a line break, `;`, `&` or `|`. One after a
+   * `(` is read as no comment: zsh reads it as one after a `(` that begins a
+   * subshell, but not in a word, as in `echo (#i)x`. A backslash and a line
+   * break before it, which zsh takes out together, do not count.
+   */
+  const beginsComment = (at: number, part: ZshPart) => {
+    const hash = joinedBack(at, joined);
+    return (
+      (hash === part.from && command[hash - 2] === "$") ||
+      BEFORE_A_ZSH_COMMENT.test(command[hash - 1] ?? "")
+    );
+  };
+  /** Where the character after each backslash and line break taken out together is. */
+  const joined = new Set<number>();
+  let going = enter(first);
+  while (going && parts.length > 0 && at < limit) {
+    const part = parts.at(-1) as ZshPart;
+    const char = command[at] as string;
+    const next = at + 1 < limit ? command[at + 1] : undefined;
+    if (part.end === ")" && !part.math) part.cases += caseAt(command, at, part);
+    at += 1;
+    if (char === "\\") {
+      if (command[at] === "\n") joined.add(at + 1);
+      at += 1;
+    } else if (char === part.end && part.cases === 0) {
+      parts.pop();
+      ends.set(keyOf(part), { to: at, limit });
+    } else if (part.end === "`") continue;
+    // zsh reads `$$` as one parameter, whose second `$` begins nothing, though a `( )` after it
+    // is read as a `$( )`, which ends where zsh ends the `( )` it reads as part of the word.
+    else if (char === "$" && next === "$" && command[at + 1] !== "(") at += 1;
+    else if (part.end === ")" && !part.math && char === "#" && beginsComment(at - 1, part)) {
+      const lineEnd = command.indexOf("\n", at);
+      at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
+    } else if (part.end === ")" && !part.math && char === "<" && next === "<") {
+      // `<<<` is a here-string, and `<<` or `<<-` begins a here-document.
+      const begun = command[at + 1] === "<" ? undefined : zshHereAt(command, at + 1, limit);
+      if (begun === undefined) at += 1;
+      else {
+        part.heres.push(begun.here);
+        at = begun.to;
+      }
+    } else if (part.end === ")" && !part.math && char === "\n" && part.heres.length > 0) {
+      for (const here of part.heres) {
+        let ended = false;
+        while (at < limit && !ended) {
+          const line = lineFrom(command, at, here.joins);
+          ended = (here.tabs ? line.text.replace(/^\t+/, "") : line.text) === here.end;
+          at = line.end === -1 ? limit : line.end + 1;
+        }
+      }
+      part.heres.length = 0;
+      at = Math.min(at, limit);
+    } else if (char === "`") going = enter(zshPart("`", false));
+    else if (char === "$" && next === "{") {
+      at += 1;
+      going = enter(zshPart("}", part.plainQuotes));
+    } else if (char === "$" && next === "(") {
+      // `$((` as arithmetic, whose second `(` then opens a pair of its own.
+      const math = at + 1 < limit && command[at + 1] === "(";
+      at += 1;
+      going = enter(zshPart(")", math, math));
+    } else if (char === "$" && next === "[") {
+      at += 1;
+      going = enter(zshPart("]", true, true));
+    } else if (char === '"') {
+      if (!part.math) going = enter(zshPart('"', true));
+    } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
+      at = pastSingleQuote(command, at, char === "$", limit);
+    } else if (part.end === ")" && !part.math && char === "(" && next === "(") {
+      // `((` as arithmetic, as `$((` is, whose second `(` then opens a pair of its own.
+      going = enter(zshPart(")", true, true));
+    } else if (
+      char === opening(part.end) ||
+      (char === "{" && part.end === "}" && !part.plainQuotes)
+    ) {
+      going = enter(part);
+    }
+  }
+  if (going && parts.length === 0) return at;
+  for (const part of parts) ends.set(keyOf(part), { to: -1, limit });
+  return -1;
 }
 
 /**
  * The words of every command in the line, read a second time, as the shell
  * reads it, for a deny or an ask rule, which matches a command of either
  * reading: a quoted word is one word whatever it holds, `fix(parser): x` or
- * `a & b`; `$( )`, `${ }` and backticks are part of the word they are in,
- * inside double quotes too, and the commands inside them are read as well;
- * a backslash and a line break are taken out together, as the shell joins
- * the lines; a redirection and its target, with its number, as in `2>&1`, a
- * here-document's lines and a comment are passed over; an unclosed quote
- * runs to the end; and the variables set before a command, `FOO="a b"`,
- * `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause and a group's
- * braces are passed over. A word with a space in it, after a program that
- * runs another, as in `bash -c '…'`, is read as a line of its own too, with
- * the substitutions in it already read left out (`READ_ALREADY`), up to
- * `MOST_READINGS_INSIDE` such words one inside another.
+ * `a & b`; `$( )`, `$[ ]`, `${ }` and backticks are part of the word they
+ * are in, inside double quotes too, and the commands inside them, but not
+ * those inside a `${ }`, are read as well; backticks end at the next
+ * backtick not escaped, and a `$( )` or `<( )` at the `)` where bash ends
+ * it by counting parentheses, whatever a `$[ ]`, a `${ }` or a
+ * here-document inside it holds (`pastPart`), and each of them, and a
+ * `${ }`, inside a `$[ ]` or an array's subscript ends at the latest at the
+ * `]` that ends that; a backslash and a line break
+ * are taken out together, as the shell joins the lines; a redirection and
+ * its target, with its number, as in `2>&1`, a here-document's lines and a
+ * comment are passed over, though a here-document's lines begin after a
+ * line break outside arithmetic and outside a `$( )`, `$[ ]`, `<( )` or
+ * backticks begun after it, and one begun inside them takes no lines past
+ * where they end; in arithmetic,
+ * `(( ))`, `$(( ))` or `$[ ]`, a `<<` shifts and a `#` begins no comment,
+ * and an array's subscript where a variable is set, after the shell's
+ * `time` too and before any redirection, as in `A[1<<2]=7`, is part of its
+ * word up to its `]`; a `${ }` ends at the `}` bash ends it at, past a
+ * quoted one; an unclosed quote runs to the end; and the variables set
+ * before a command, `FOO="a b"`, `PATH+=…` and `A[1]=…`, a `!`, a word that
+ * begins a clause and a group's braces are passed over. A line with a `${ }`, arithmetic or
+ * a subscript, or a `$( )` that bash ends where this reading would not or
+ * inside a comment or a here-document's lines, which zsh may read
+ * otherwise than bash, is read again as zsh reads it, past the `${` of a
+ * `${ }` it finds no end to, and the commands of both readings are kept
+ * (`zshPastPart`). A word with
+ * a space in it, after a program that runs another, as in `bash -c '…'`, is
+ * read as a line of its own too, with the substitutions in it already read
+ * left out (`READ_ALREADY`), up to `MOST_READINGS_INSIDE` such words one
+ * inside another.
  */
 export function shellCommandWords(command: string): string[][] {
   return readAsTheShell(command, 0);
 }
 
+/** The length past which a word is left out of `wordsKey`, and compared on its own. */
+const LONG_WORD = 64;
+
+/**
+ * A key shared by every command with the same words, made without reading a
+ * long word through, which a substitution inside others can make as long as
+ * the line: such a word stands as its length, and is compared on its own.
+ */
+function wordsKey(words: readonly string[]): string {
+  return words.map((word) => (word.length > LONG_WORD ? `\0${word.length}` : word)).join("\0");
+}
+
 /** `shellCommandWords`, inside as many quoted words after a program that runs another. */
 function readAsTheShell(command: string, inside: number): string[][] {
+  const { commands, runLines, zshMayDiffer } = readAs(command, "bash");
+  if (zshMayDiffer) {
+    const zsh = readAs(command, "zsh");
+    const found = new Map<string, string[][]>();
+    for (const words of commands) {
+      const key = wordsKey(words);
+      const same = found.get(key);
+      if (same === undefined) found.set(key, [words]);
+      else same.push(words);
+    }
+    const isFound = (words: readonly string[]) =>
+      (found.get(wordsKey(words)) ?? []).some(
+        (other) => other.length === words.length && other.every((word, at) => word === words[at]),
+      );
+    for (const words of zsh.commands) if (!isFound(words)) commands.push(words);
+    const lines = new Set(runLines);
+    for (const line of zsh.runLines) if (!lines.has(line)) runLines.push(line);
+  }
+  if (inside < MOST_READINGS_INSIDE) {
+    for (const line of runLines) {
+      for (const found of readAsTheShell(line, inside + 1)) commands.push(found);
+    }
+  }
+  return commands;
+}
+
+/** What one reading of a line finds. */
+interface Reading {
+  commands: string[][];
+  /** The words to read as lines of their own, after a program that runs another. */
+  runLines: string[];
+  /**
+   * Whether zsh may read the line otherwise than bash: it holds a `${ }`,
+   * arithmetic, an array's subscript or a `$$` before `{` or `[`; bash
+   * ends a `$( )` or backticks where this reading would not, or inside a
+   * comment or a here-document's lines; or bash joins the line of a comment
+   * to the next.
+   */
+  zshMayDiffer: boolean;
+}
+
+/** The line read once, as `shell` reads it. */
+function readAs(command: string, shell: Shell): Reading {
   const commands: string[][] = [];
   const runLines: string[] = [];
-  const heres: { end: string; tabs: boolean }[] = [];
-  const frames: Frame[] = [frameAt("", 0)];
+  let zshMayDiffer = false;
+  const ends: PartEnds = new Map();
+  /** The here-documents begun on the line, each with the `$( )`, `<( )` or backticks it was begun in. */
+  let heres: { end: string; tabs: boolean; joins: Joins; frame: Frame }[] = [];
+  const frames: Frame[] = [frameAt("", 0, -1, command.length, "none")];
   let frame = frames[0] as Frame;
   let at = 0;
 
@@ -948,20 +1475,41 @@ function readAsTheShell(command: string, inside: number): string[][] {
   const dropWord = () => {
     frame.word = undefined;
     frame.wordAgain = "";
+    frame.quotedWord = false;
+    frame.group = 0;
+  };
+  /** Keeps what the command's words so far say of a subscript after them (`settingsOnly`). */
+  const passWord = (word: string) => {
+    if (!frame.settingsOnly) return;
+    if (word === "time" && frame.timeWord) frame.afterTime = true;
+    else if (word === "-p" && frame.afterTime) frame.afterTime = false;
+    else if (SETTING.test(word) || WORDS_BEFORE_A_COMMAND.includes(word)) frame.afterTime = false;
+    else frame.settingsOnly = false;
+    frame.timeWord = WORDS_BEFORE_TIME.includes(word);
   };
   const endWord = () => {
-    const { word, wordAgain, next } = frame;
+    const { word, wordAgain, next, quotedWord } = frame;
     if (word === undefined) return;
     dropWord();
     frame.next = "word";
     if (next === "word") {
       frame.words.push(word);
       frame.again.push(wordAgain);
-    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
+      passWord(word);
+    } else if (next !== "target") {
+      // Both shells join the lines of one whose end is not quoted before they compare each with it.
+      const joins = quotedWord ? "none" : "odd";
+      heres.push({ end: word, tabs: next === "here-tabs", joins, frame });
+    }
   };
-  const endCommand = () => {
+  /** Ends the command being read, and says whether a `time` that begins the next is the shell's own word. */
+  const endCommand = (timeWord = false) => {
     endWord();
     frame.next = "word";
+    frame.redirected = false;
+    frame.timeWord = timeWord;
+    frame.afterTime = false;
+    frame.settingsOnly = true;
     const words: string[] = [];
     const again: string[] = [];
     for (const [index, word] of frame.words.entries()) {
@@ -984,70 +1532,237 @@ function readAsTheShell(command: string, inside: number): string[][] {
       for (const word of again.slice(first + 1)) if (/\s/u.test(word)) runLines.push(word);
     }
   };
-  const open = (end: string) => {
-    frame = frameAt(end, at);
+  /**
+   * Opens a `$( )`, `$[ ]`, `<( )` or backticks at `at`, whose text begins
+   * at `from`. A `$[ ]` ends at `endsAt`, its `]`. Backticks end at the next
+   * backtick not escaped, as both shells end them, and in the bash reading a
+   * `$( )` or `<( )` ends at the `)` where bash ends it by counting its
+   * parentheses (`pastPart`), outside double quotes with its comments,
+   * whatever is read inside. Each ends at the latest where the frame it is
+   * in does, or at the `]` of the array's subscript it is in. A comment in
+   * one that ends goes on to the next line after a backslash where bash takes out the
+   * two: after any in a `$( )` or `<( )` outside double quotes, which bash
+   * reads with their comments, and after one not escaped in backticks, as
+   * zsh does too, and in a `$( )` inside double quotes.
+   */
+  const open = (end: string, from: number, endsAt = -1) => {
+    const { quoted } = frame;
+    const limit = latest();
+    let closeAt = endsAt;
+    let joins: Joins = end === "`" ? "odd" : "none";
+    if (end === "`") {
+      let to = from;
+      while (to < limit && command[to] !== "`") to += command[to] === "\\" ? 2 : 1;
+      closeAt = to < limit ? to : -1;
+    } else if (end === ")" && shell === "bash") {
+      const past = pastPart(command, from, ")", limit, ends, quoted ? -1 : from);
+      closeAt = past === -1 ? -1 : past - 1;
+      joins = quoted ? "odd" : "any";
+    }
+    const capped = closeAt === -1 && limit < frame.limit;
+    // In one that does not end, no line is joined, so none is hidden.
+    if (closeAt === -1) joins = "none";
+    frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt, joins);
+    frame.capped = capped;
     frames.push(frame);
   };
-  /** Ends the innermost `$( )`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
+  /**
+   * Where a part of the line begun at `at` ends at the latest: where the
+   * frame ends, or at the `]` of the array's subscript it is in, where bash
+   * ends the subscript whatever the part holds.
+   */
+  const latest = () => (at < frame.wordTo ? frame.wordTo : frame.limit);
+  /**
+   * Where arithmetic whose `((` is just before `from` ends, at the `)` of its
+   * second `(`, or -1 when no second `)` follows that one, and it is
+   * subshells, as the shell tells them apart.
+   */
+  const arithmeticEnd = (from: number) => {
+    zshMayDiffer = true;
+    const end =
+      shell === "bash"
+        ? pastPart(command, from, ")", frame.limit, ends)
+        : zshPastPart(command, from, zshPart(")", true, true), frame.limit, ends);
+    return end !== -1 && command[end] === ")" ? end - 1 : -1;
+  };
+  /** Opens a `$( )`, or a `$(( ))`, whose text is arithmetic, and goes past its opening. */
+  const substitution = () => {
+    open(")", at + 2);
+    const end = command[at + 2] === "(" ? arithmeticEnd(at + 3) : -1;
+    if (end === -1) {
+      at += 2;
+      return;
+    }
+    frame.open = 1;
+    frame.arithmeticTo = end;
+    at += 3;
+  };
+  /**
+   * Opens a `$[ ]`, the older form of `$(( ))`, which its `]` ends whatever
+   * is open inside it, and goes past its opening.
+   */
+  const bracketed = () => {
+    zshMayDiffer = true;
+    const limit = latest();
+    const end =
+      shell === "bash"
+        ? pastPart(command, at + 2, "]", limit, ends)
+        : zshPastPart(command, at + 2, zshPart("]", true, true), limit, ends);
+    // One that does not end is no arithmetic the shell runs, and its text is read as it is.
+    if (end === -1) add("$[");
+    else {
+      open("]", at + 2, end - 1);
+      frame.arithmeticTo = end - 1;
+    }
+    at += 2;
+  };
+  /** Whether the text being read is arithmetic, in which `<<` shifts and `#` is no comment. */
+  const inArithmetic = () => at < frame.arithmeticTo;
+  /**
+   * Whether a `[` at `at` begins an array's subscript, as in `A[1<<2]=7`,
+   * which bash reads to its `]` as part of the word: after a name, where a
+   * variable can be set, after the shell's `time` or `time -p` too, outside
+   * arithmetic and before any redirection. zsh reads the line otherwise.
+   */
+  const beginsSubscript = () => {
+    const { word, redirected } = frame;
+    if (shell !== "bash" || word === undefined || frame.next !== "word" || redirected) return false;
+    if (inArithmetic()) return false;
+    const start = at - word.length;
+    if (!NAME.test(word) || command.slice(start, at) !== word) return false;
+    if (start > 0 && !WORD_END.test(command[start - 1] as string)) return false;
+    return frame.settingsOnly;
+  };
+  /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
+  const plainQuote = () => shell === "zsh" && inArithmetic();
+  /** Ends the innermost `$( )`, `$[ ]`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
   const close = (to: number) => {
     endCommand();
     const { from } = frame;
+    // A here-document begun inside, on the line it closes on, takes no lines after it.
+    heres = heres.filter((here) => here.frame !== frame);
     frames.pop();
     frame = frames.at(-1) as Frame;
     add(command.slice(from, to), READ_ALREADY);
   };
-  /** Adds a `${ }` to the word whole, and goes past it. */
+  /**
+   * Adds `$$`, the shell's own process number, to the word as one parameter,
+   * as bash reads it outside double quotes and zsh does, so its second `$`
+   * begins nothing. zsh reads a `[ ]` or `{ }` after it as part of the word,
+   * up to the `]` or `}` that ends it, as in `$$[1]` or `$${a b}`, the `[ ]`
+   * as arithmetic, with its quotes plain characters, and bash does not, so a
+   * line with one is read as zsh reads it too. zsh reads a `( )` after it as
+   * part of the word too, and the zsh reading reads the second `$` and the
+   * `( )` as a `$( )`, which ends there too.
+   */
+  const dollars = () => {
+    add("$$");
+    at += 2;
+    const after = command[at];
+    if (after !== "[" && after !== "{") return;
+    zshMayDiffer = true;
+    if (shell === "bash") return;
+    const kind = after === "[" ? zshPart("]", true, true) : zshPart("}", frame.quoted);
+    const end = zshPastPart(command, at + 1, kind, latest(), ends);
+    if (end === -1) return;
+    add(command.slice(at, end));
+    at = end;
+  };
+  /** Adds a `${ }` to the word whole, and goes past it, though not past the arithmetic it is in. */
   const braced = () => {
-    let depth = 0;
-    let to = at + 1;
-    for (; to < command.length; to += 1) {
-      const char = command[to];
-      if (char === "\\") to += 1;
-      else if (char === "{") depth += 1;
-      else if (char === "}" && (depth -= 1) === 0) {
-        to += 1;
-        break;
-      }
+    zshMayDiffer = true;
+    const limit = latest();
+    const end =
+      shell === "bash"
+        ? pastPart(command, at + 2, "}", limit, ends)
+        : zshPastPart(command, at + 2, zshPart("}", frame.quoted || inArithmetic()), limit, ends);
+    if (end === -1 && shell === "zsh") {
+      // zsh runs no part of a line in which a `${ }` does not end, so what follows its `${` is
+      // read on, in case it ends where `zshPastPart` does not find.
+      add("${");
+      at += 2;
+      return;
     }
+    const past = end === -1 ? limit : end;
+    const to = inArithmetic() ? Math.min(past, frame.arithmeticTo) : past;
     add(command.slice(at, to));
     at = to;
   };
-  /** Goes past the lines of the here-documents begun on the line that just ended. */
-  const skipHeres = () => {
-    for (const { end, tabs } of heres) {
-      while (at < command.length) {
-        const lineEnd = command.indexOf("\n", at);
-        const stop = lineEnd === -1 ? command.length : lineEnd;
-        const line = command.slice(at, stop);
-        const bare = tabs ? line.replace(/^\t+/, "") : line;
-        if (bare === end) {
-          at = stop + 1;
-          break;
-        }
-        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
-        if (frame.end === ")" && bare.startsWith(`${end})`)) {
-          at = stop - bare.length + end.length;
-          break;
-        }
-        at = stop + 1;
+  /**
+   * Ends the frames that end at the innermost one's `limit`, where it was
+   * reached or passed, and goes on just past the `)`, the backtick or the
+   * `]` that ends one there, or at the `]` of an array's subscript where
+   * that is the limit. Where the reading itself would not end the frame
+   * there, zsh may read the line otherwise, and it is read as zsh reads it
+   * too.
+   */
+  const closeAtLimit = () => {
+    const { limit } = frame;
+    const clean = frame.closeAt === limit && at === limit && at >= frame.wordTo;
+    if (!clean || frame.open > 0 || frame.quoted) zshMayDiffer = true;
+    while (frame.closeAt !== limit) {
+      const { capped } = frame;
+      close(limit);
+      if (capped) {
+        at = limit;
+        return;
       }
     }
-    heres.length = 0;
+    close(limit + 1);
+    at = limit + 1;
+  };
+  /**
+   * Goes past the lines of the here-documents begun in the frame on the line
+   * that just ended, though not past where the frame ends. Both shells begin
+   * those of another frame after a line break of that frame's own.
+   */
+  const skipHeres = () => {
+    const begun = heres.filter((here) => here.frame === frame);
+    heres = heres.filter((here) => here.frame !== frame);
+    for (const { end, tabs, joins } of begun) {
+      let ended = false;
+      while (at < frame.limit && !ended) {
+        const line = lineFrom(command, at, joins);
+        ended = (tabs ? line.text.replace(/^\t+/, "") : line.text) === end;
+        let start = at;
+        while (tabs && command[start] === "\t") start += 1;
+        at = line.end === -1 ? command.length + 1 : line.end + 1;
+        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
+        if (!ended && frame.end === ")" && command.startsWith(`${end})`, start)) {
+          at = start + end.length;
+          ended = true;
+        }
+      }
+      // Where bash ends a `$( )` or backticks among its lines, zsh ends it past them.
+      if (!ended && frame.limit < command.length) zshMayDiffer = true;
+    }
+    // Where a `$( )` or backticks end, here-documents begun inside take no more lines.
+    at = Math.min(at, frame.limit);
   };
 
   while (at < command.length) {
+    if (at >= frame.limit) {
+      closeAtLimit();
+      continue;
+    }
     const char = command[at] as string;
-    const next = command[at + 1];
+    const next = at + 1 < frame.limit ? command[at + 1] : undefined;
     if (frame.quoted) {
       if (char === '"') frame.quoted = false;
       else if (char === "\\" && next === "\n") at += 1;
       else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
         add(next);
         at += 1;
+      } else if (char === "$" && next === "$" && shell === "zsh" && command[at + 2] !== "(") {
+        dollars();
+        continue;
       } else if (char === "$" && next === "(") {
-        open(")");
-        at += 1;
-      } else if (char === "`") open("`");
+        substitution();
+        continue;
+      } else if (char === "$" && next === "[") {
+        bracketed();
+        continue;
+      } else if (char === "`") open("`", at + 1);
       else if (char === "$" && next === "{") {
         braced();
         continue;
@@ -1056,65 +1771,122 @@ function readAsTheShell(command: string, inside: number): string[][] {
       continue;
     }
     if (char === "\\") {
-      if (next !== undefined && next !== "\n") add(next);
+      if (next !== undefined && next !== "\n") {
+        add(next);
+        frame.quotedWord = true;
+      }
       at += 2;
-    } else if (char === "'") {
+    } else if (char === "'" && !plainQuote()) {
       const quoteEnd = command.indexOf("'", at + 1);
-      const stop = quoteEnd === -1 ? command.length : quoteEnd;
+      const stop = quoteEnd === -1 || quoteEnd >= frame.limit ? frame.limit : quoteEnd;
       add(command.slice(at + 1, stop));
-      at = stop + 1;
-    } else if (char === '"' || (char === "$" && next === '"')) {
+      frame.quotedWord = true;
+      at = stop === frame.limit ? stop : stop + 1;
+    } else if ((char === '"' || (char === "$" && next === '"')) && !plainQuote()) {
       add("");
       frame.quoted = true;
+      frame.quotedWord = true;
       at += char === "$" ? 2 : 1;
-    } else if (char === "$" && next === "'") {
+    } else if (char === "$" && next === "'" && !plainQuote()) {
       // ANSI-C quotes, in which a backslash keeps the character after it.
+      frame.quotedWord = true;
       let text = "";
       at += 2;
-      while (at < command.length && command[at] !== "'") {
+      while (at < frame.limit && command[at] !== "'") {
         if (command[at] === "\\") at += 1;
         text += command[at] ?? "";
         at += 1;
       }
       add(text);
-      at += 1;
+      if (at < frame.limit) at += 1;
+    } else if (char === "$" && next === "$" && (shell === "bash" || command[at + 2] !== "(")) {
+      dollars();
     } else if (char === "$" && next === "(") {
-      open(")");
-      at += 2;
+      substitution();
+    } else if (char === "$" && next === "[") {
+      bracketed();
     } else if (char === "$" && next === "{") {
       braced();
     } else if (char === "`") {
       if (frame.end === "`") close(at + 1);
-      else open("`");
+      else open("`", at + 1);
       at += 1;
-    } else if (char === "#" && frame.word === undefined) {
-      const lineEnd = command.indexOf("\n", at);
-      at = lineEnd === -1 ? command.length : lineEnd;
+    } else if (at < frame.wordTo) {
+      add(char);
+      at += 1;
+    } else if (char === "[" && beginsSubscript()) {
+      zshMayDiffer = true;
+      const end = pastPart(command, at + 1, "]", frame.limit, ends);
+      frame.wordTo = end === -1 ? frame.limit : end - 1;
+      add(char);
+      at += 1;
+    } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
+      const lineEnd = lineFrom(command, at, frame.joins).end;
+      const stop = lineEnd === -1 ? command.length : lineEnd;
+      const lineBreak = command.indexOf("\n", at);
+      // Where bash ends a `$( )` or backticks inside the comment, zsh ends it past the comment,
+      // and where bash joins its line to the next, zsh ends it at its line break in a `$( )`.
+      if (stop > frame.limit || (lineBreak !== -1 && lineBreak < stop)) zshMayDiffer = true;
+      at = Math.min(stop, frame.limit);
+    } else if (char === "\n" && frame.group > 0) {
+      add(char);
+      at += 1;
     } else if (char === "\n") {
-      endCommand();
+      // A line break in arithmetic begins no here-document's lines.
+      const lines = !inArithmetic();
+      endCommand(true);
       at += 1;
-      skipHeres();
+      if (lines) skipHeres();
     } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
-      endCommand();
+      endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
+      at += 1;
+    } else if (char === "(" && frame.word !== undefined && frame.word !== "=" && shell === "zsh") {
+      // zsh reads a `(` inside a word, though not the `=(` that runs a command, as part of it.
+      add(char);
+      frame.group += 1;
+      at += 1;
+    } else if (char === ")" && frame.group > 0) {
+      add(char);
+      frame.group -= 1;
       at += 1;
     } else if (char === "(") {
-      endCommand();
+      const wordStarts = frame.word === undefined;
+      // zsh reads a `(` inside a word as part of it.
+      if (!wordStarts) zshMayDiffer = true;
+      endCommand(true);
       frame.open += 1;
       at += 1;
+      // `((` that begins a word is arithmetic when bash finds its `))`, and two subshells when it
+      // does not. Inside a word it begins none.
+      const end = next === "(" && wordStarts ? arithmeticEnd(at + 1) : -1;
+      if (end !== -1) {
+        frame.open += 1;
+        frame.arithmeticTo = Math.max(frame.arithmeticTo, end);
+        at += 1;
+      }
     } else if (char === ")") {
       if (frame.open > 0) {
         endCommand();
         frame.open -= 1;
-      } else if (frame.end === ")") close(at + 1);
-      else endCommand();
+      } else if (frame.end === ")" && shell === "zsh") close(at + 1);
+      else {
+        // bash ends a `$( )` or `<( )` only where it counts its `)` (`closeAt`).
+        if (frame.end === ")") zshMayDiffer = true;
+        endCommand();
+      }
       at += 1;
     } else if ((char === "<" || char === ">") && next === "(" && frame.word === undefined) {
-      open(")");
+      open(")", at + 2);
+      at += 2;
+    } else if (char === "<" && next === "<" && inArithmetic()) {
+      // A shift, or `<<=`, which shifts and sets: no here-document begins.
+      endWord();
       at += 2;
     } else if (char === "<" || char === ">" || char === "&") {
       // A redirection: a number before it is its own, and its target is no word of the command.
       if (frame.word !== undefined && /^\d+$/.test(frame.word)) dropWord();
       endWord();
+      frame.redirected = true;
       if (command.startsWith("<<<", at)) {
         frame.next = "target";
         at += 3;
@@ -1129,7 +1901,8 @@ function readAsTheShell(command: string, inside: number): string[][] {
         if (command[at] === ">" || command[at] === "&" || command[at] === "|") at += 1;
       }
     } else if (/\s/u.test(char)) {
-      endWord();
+      if (frame.group > 0) add(char);
+      else endWord();
       at += 1;
     } else {
       add(char);
@@ -1138,12 +1911,7 @@ function readAsTheShell(command: string, inside: number): string[][] {
   }
   while (frames.length > 1) close(command.length);
   endCommand();
-  if (inside < MOST_READINGS_INSIDE) {
-    for (const line of runLines) {
-      for (const found of readAsTheShell(line, inside + 1)) commands.push(found);
-    }
-  }
-  return commands;
+  return { commands, runLines, zshMayDiffer };
 }
 
 /** What ends a rule's command that matches every command beginning with its words. */

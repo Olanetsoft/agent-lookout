@@ -250,6 +250,14 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
       ["git push --force:*", "git push:*", "git push 2>&1 --force"],
       ["kubectl delete:*", "kubectl delete:*", 'kubectl --context "prod (eu)" delete pod x'],
       ["rm:*", "rm:*", "PATH+=:/opt/bin rm -rf dist"],
+      ["git push --force:*", "git push:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
+      ["git push --force:*", "git push:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
+      ["git push --force:*", "git push:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
+      [
+        "git push --force:*",
+        "git push:*",
+        'echo "${MSG:-don\'t know}"\nFOO="a b" git push --force',
+      ],
     ] as const) {
       const deny = rule({ decision: "deny", tool: "Bash", command: denied });
       const allow = rule({ decision: "allow", tool: "Bash", command: allowed });

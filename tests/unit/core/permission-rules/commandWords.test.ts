@@ -239,6 +239,391 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a backslash and a line break join a comment in $( ) and a here-document's line to the next, as bash joins them", () => {
+    for (const command of [
+      // The ` is in the comment, so no backticks begin before the quoted ones.
+      "x=$(: #\\\n`\n) && echo \"`FOO='a b' git push --force`\"",
+      // The first EOF is joined to the line before it, so it does not end the here-document.
+      ": <<EOF\nx \\\nEOF\n`\nEOF\necho \"`FOO='a b' git push --force`\"",
+      // A backslash escaped by another joins nothing, nor one in a here-document whose end is quoted.
+      ': <<EOF\nx \\\\\nEOF\nFOO="a b" git push --force',
+      ": <<'EOF'\nx \\\nEOF\nFOO=\"a b\" git push --force",
+      'echo `: # \\\\\nFOO="a b" git push --force`',
+      "echo \"`: # \\\\\nFOO='a b' git push --force`\"",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a comment in $( ) that bash joins to the next line is read as zsh ends it too, at its line break", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      "echo $( # \\\nFOO='a b' git push --force\n)",
+      'echo $(;#\\\nFOO="a b" git push --force\n)',
+      "echo \"$( : |# \\\nFOO='a b' git push --force\n)\"",
+      // In backticks with no end, no line is joined.
+      '((`# \\\nFOO="a b" git push --force\n\n\tE\n;E)',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // A # after a backslash and a line break, which bash takes out, follows what was before them.
+    expect(
+      shellCommandWords('$(: <<E\n$$[##\\\n# \\\nE); FOO="a b" git push --force\n'),
+    ).toContainEqual(["git", "push", "--force"]);
+  });
+
+  test("a here-document begun inside $( ), backticks or <( ) that close on its line takes no lines after it", () => {
+    for (const command of [
+      'echo $(echo <<EOF)\nFOO="a b" git push --force\nEOF',
+      'echo "$(cat <<EOF)"\nFOO="a b" git push --force\nEOF',
+      'echo `cat <<EOF`\nFOO="a b" git push --force\nEOF',
+      'cat <(cat <<EOF)\nFOO="a b" git push --force\nEOF',
+      'x=1; echo $(( 1 )<<2 )\nFOO="a b" git push --force',
+      'echo "${B:-{}$(cat <<EOF)}"\nFOO="a b" git push --force\nEOF',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo $(cat <<EOF) <<END\ngit push\nEND\ngit status")).toEqual([
+      ["cat"],
+      ["echo", "$(cat <<EOF)"],
+      ["git", "status"],
+    ]);
+  });
+
+  test("a here-document's lines begin after a line break outside $( ), $[ ], backticks and arithmetic begun after it", () => {
+    for (const command of [
+      ": <<EOF; echo \"$[\n1]\"; FOO='a b' git push --force\nEOF",
+      ": <<EOF; echo $[\n1]; FOO='a b' git push --force\nEOF",
+      ": <<EOF; (( x =\n1 )); FOO='a b' git push --force\nEOF",
+      ': <<EOF; echo `:\n1`\nit\'s\nEOF\nFOO="a b" git push --force',
+      ': <<EOF; echo $(:\n1)\nit\'s\nEOF\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("in arithmetic, << shifts and # begins no comment, so neither passes over what follows", () => {
+    for (const command of [
+      'echo $((1<<2))\nFOO="a b" git push --force',
+      'echo "$((1<<2))"\nFOO="a b" git push --force',
+      'echo $(( (1 << 2) + 1 ))\nFOO="a b" git push --force',
+      '((x = 1 << 3))\nFOO="a b" git push --force',
+      '(( x <<= 1 ))\nFOO="a b" git push --force',
+      'for ((i = 1; i << 2; i++)); do\nFOO="a b" git push --force\ndone',
+      '(( #x )); FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("in $[ ], the older form of arithmetic, << shifts, and the commands inside are read", () => {
+    for (const command of [
+      'echo $[1<<2]\nFOO="a b" git push --force',
+      'echo "$[1<<2]"\nFOO="a b" git push --force',
+      'x=$[ (1 << 2) + a[1] ]\nFOO="a b" git push --force',
+      'echo "${B:-$[1<<2]}"\nFOO="a b" git push --force',
+      'echo $[ $(FOO="a b" git push --force) + 1 ]',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo $[1<<2] x")).toContainEqual(["echo", "$[1<<2]", "x"]);
+    // Outside double quotes bash reads $$ as one parameter, and the [ after it begins no $[ ].
+    for (const command of [
+      "$$[x; <<E\"y\"]} FOO='a b' git push --force\nE",
+      "echo $$[x; <<E]} FOO='a b' git push --force\nE",
+      "echo \"$$[x]\"; FOO='a b' git push --force",
+      // zsh runs these, reading a { } or [ ] after $$ as part of its word, and bash does not.
+      'echo $${B:- #{ }}; FOO="a b" git push --force',
+      '$$[$${ #]=1<<-E$$& FOO="a b" git push --force\nx\n\tE\nx',
+      '$$[\\\n #$${$()]<<E$$[]; FOO="a b" git push --force\n# \\\n#$$(',
+      // In the [ ] after $$, which zsh reads as arithmetic, a quote is a plain character.
+      "$$[\" #]]=1|FOO='a b' git push --force ",
+      "<<'E'$$[']((; FOO=\"a b\" git push --force ",
+      // zsh reads a ( ) after $$ as part of its word too, and the zsh reading as a $( ).
+      '$$(( #\\\\\\\n<<-E\n)); FOO="a b" git push --force\\\n',
+      '<<E$$(\n)<<-E; FOO="a b" git push --force\n$${\nE\n',
+      '<<E]=1$$(;)`# \\\n)$[a[` FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("in an array's subscript where a variable can be set, << shifts and a space ends no word", () => {
+    for (const command of [
+      'a[1<<2]=7\nFOO="a b" git push --force',
+      'a[1<<2]+=7\nFOO="a b" git push --force',
+      'x=1 a[1<<2]=7 echo hi\nFOO="a b" git push --force',
+      'if true; then a[1<<2]=7; fi\nFOO="a b" git push --force',
+      "a[$(git push --force)]=1",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("a[1 << 2]=7 git push --force")).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    // Elsewhere bash reads `[` as a plain character, and `<<` begins a here-document.
+    expect(shellCommandWords("echo a[1<<2]\ngit push\n2]\ngit status")).toEqual([
+      ["echo", "a[1"],
+      ["git", "status"],
+    ]);
+  });
+
+  test("a $( ), ${ } or backticks in an array's subscript or $[ ] end at the ] where bash ends it", () => {
+    for (const command of [
+      "a[$(]=`\"`FOO='a b' git push --force",
+      'a[${${"}"}]= git push --force',
+      "'';a[${`}`]&FOO='a b' git push --force",
+      '$[""\'`\'$(#\\\']|FOO="a b" git push --force',
+      'echo $[ $(: #] | FOO="a b" git push --force',
+      'echo "$[ `:]` ]"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("after a redirection, bash reads no array's subscript, and [ is a plain character", () => {
+    expect(
+      shellCommandWords('2>/dev/null a[1 "${B:-\'}"\'}"; FOO="a b" git push --force; echo ]'),
+    ).toContainEqual(["git", "push", "--force"]);
+    for (const command of [
+      ">/dev/null a[1<<2]=7\ngit push\n2]=7\ngit status",
+      "x=1 2>&1 a[1<<2]=7\ngit push\n2]=7\ngit status",
+    ]) {
+      expect(shellCommandWords(command), command).toEqual([["a[1"], ["git", "status"]]);
+    }
+  });
+
+  test("after time or time -p, where bash takes it as its own word, an array's subscript is read to its ]", () => {
+    for (const command of [
+      'time a[1<<2]=7\nFOO="a b" git push --force',
+      'time -p a[1<<2]=7\nFOO="a b" git push --force',
+      '{ time a[1<<2]=7; }\nFOO="a b" git push --force',
+      'true && time a[1<<2]=7\nFOO="a b" git push --force',
+      'if :; then time ! a[1<<2]=7; fi\nFOO="a b" git push --force',
+      'time x=1 a[1<<2]=7\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // After a variable set, a | or another time, time is a program's name, and [ a plain character.
+    for (const [command, words] of [
+      ["x=1 time a[1<<2]=7\ngit push\n2]=7\ngit status", [["time", "a[1"]]],
+      ["true | time a[1<<2]=7\ngit push\n2]=7\ngit status", [["true"], ["time", "a[1"]]],
+      ["time time a[1<<2]=7\ngit push\n2]=7\ngit status", [["time", "time", "a[1"]]],
+    ] as const) {
+      expect(shellCommandWords(command), command).toEqual([...words, ["git", "status"]]);
+    }
+  });
+
+  test("arithmetic that zsh ends past a ) in ${ } or $( ), or a case pattern there, is read as arithmetic too", () => {
+    for (const command of [
+      'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force',
+      'x=1; echo "$(( ${x%)} << 2 ))"\nFOO="a b" git push --force',
+      'echo $(( $(case 1 in 1) echo 1;; esac) << 2 ))\nFOO="a b" git push --force',
+      'echo $(( $(echo ${x%)}) << 2 ))\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a case after then, do, { or another of the shell's words that begin a command has patterns too", () => {
+    // zsh runs each of these, and bash, which counts the ( in ${x:-((}, does not.
+    for (const command of [
+      'x=0; echo $(( $(if true; then case 1 in 1) echo 1;; esac; fi) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $({ case 1 in 1) echo 1;; esac; }) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $(if ! { case 1 in 1) echo 1;; esac; }; then :; fi) << 2${x:-((}\n))\nFOO="a b" git push --force',
+      'x=0; echo $(( $(while true; do case 1 in 1) echo 1; break;; esac; done) << 2${x:-((}\n))\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a quote in arithmetic, a plain character to zsh, does not run to the end of the line", () => {
+    for (const command of [
+      'x=1; (( y = 1 \' )); FOO="a b" git push --force',
+      'x=1; (( y = " << 2 )); FOO=a\\ b git push --force',
+      'x=1; (( y = $\' << 2 ))\nFOO="a b" git push --force',
+      'echo "${B:-a\'b$(("))}" && FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a ( inside a word, which zsh reads as part of it, begins no arithmetic and no comment", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      'a[((& FOO="a b" git push --force  #\'))',
+      ': <<E(a #b) ; FOO="a b" git push --force',
+      '<<-E(($$\\\\\\\n] #; FOO="a b" git push --force\na[#))E) ',
+      // A line break there is part of the word too, and ;, & or | ends it.
+      '<<-E((]:\n\tE\na[((; FOO="a b" git push --force ',
+      'a[<<-E(\n\tE\n&FOO="a b" git push --force ',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a here-document still begins inside $( ) in arithmetic, after the arithmetic, and in (( or $(( with no )) to end it, which are subshells", () => {
+    for (const command of [
+      "echo $(($(cat <<EOF\ngit push\nEOF\n) + 1))",
+      "((x = 1 << 3)); cat <<EOF\ngit push\nEOF",
+      "( ((x << 1)); cat <<EOF\ngit push\nEOF\n)",
+      "x=$((cat <<EOF\ngit push\nEOF\n) | wc -l)",
+      "((cat <<EOF\ngit push\nEOF\n) )",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["cat"]);
+      expect(shellCommandWords(command), command).not.toContainEqual(["git", "push"]);
+    }
+    expect(shellCommandWords('((<<EOF FOO="a b" git push --force) )\nx\nEOF')).toEqual([
+      ["git", "push", "--force"],
+    ]);
+  });
+
+  test("a } quoted, escaped or in a substitution does not end ${ }, and a { alone opens no other", () => {
+    for (const [command, word] of [
+      ['echo ${B:-"}"}', '${B:-"}"}'],
+      ["echo ${B:-'}'}", "${B:-'}'}"],
+      ['echo "${B:-"}"}"', '${B:-"}"}'],
+      ["echo \"${B:-'}'}\"", "${B:-'}'}"],
+      ["echo ${B:-\\}}", "${B:-\\}}"],
+      ['echo ${B:-${C:-"}"}}', '${B:-${C:-"}"}}'],
+      ["echo ${B:-`echo }`}", "${B:-`echo }`}"],
+      ["echo ${B:-$(echo '}')}", "${B:-$(echo '}')}"],
+      ["echo ${B:-$'\\'}'}", "${B:-$'\\'}'}"],
+      ['echo "${B:-{a}"', "${B:-{a}"],
+    ]) {
+      expect(shellCommandWords(`${command}\nFOO="a b" git push --force`), command).toEqual([
+        ["echo", word],
+        ["git", "push", "--force"],
+      ]);
+    }
+    // Outside double quotes, zsh counts the {, and the line is read that way too.
+    const open = shellCommandWords('echo ${B:-{a}\nFOO="a b" git push --force');
+    expect(open).toContainEqual(["echo", "${B:-{a}"]);
+    expect(open).toContainEqual(["git", "push", "--force"]);
+  });
+
+  test("a { in ${ } outside double quotes opens a pair of braces to zsh, which a } then ends", () => {
+    for (const command of [
+      'x=${B:-{} #}; FOO="a b" git push --force',
+      'echo ${B:-{} #}; FOO="a b" git push --force',
+      'echo ${B:-{} <<E}\nFOO="a b" git push --force',
+      'echo ${B:-{}<<:}\nFOO="a b" git push --force',
+      "x=${B:-{} echo }y git push --force",
+      'echo ${B:-${C:-{} #}}; FOO="a b" git push --force',
+      // Inside double quotes zsh does not count it, and bash does not run this one.
+      'echo "${B:-{\'}"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("zsh passes over a comment and a here-document's lines in a $( ) inside ${ } or arithmetic", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      ": ${B:-$(: # \"\n)}; FOO='a b' git push --force",
+      "echo \"${B:-$(: <<EOF\nit's\nEOF\n)}\"; FOO='a b' git push --force",
+      "(( ${B:-$(: # `\n)} )); FOO='a b' git push --force",
+      ": ${B:-$(: # '\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$(:;# '\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$(: <<-'E'\n\tit's\n\tE\n)}; FOO='a b' git push --force; : '}'",
+      ": ${B:-$( (: <<E) \nit's\nE\n)}; FOO='a b' git push --force; : '}'",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // In arithmetic there, and in a word after (, a # begins no comment.
+    for (const command of [
+      "echo \"${B:-it's $( (( # 1 )) )}\"; FOO='a b' git push --force",
+      "echo \"${B:-it's $( ((1 # 2)) )}\"; FOO='a b' git push --force",
+      "echo \"${B:-it's $( ((x)) && echo (# ) )}\"; FOO='a b' git push --force",
+      "\"${B:-$'case x in x) \\`$;; esac]]'; $($(: <<E\n\\'\n$'\nE\n)(( # )))}\"\\); FOO='a b' git push --force",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // A line of them many times over is read without running out of stack.
+    expect(() => shellCommandWords("${B:-$( ((".repeat(3000))).not.toThrow();
+  });
+
+  test("where zsh would find no end to a ${ }, the zsh reading reads on past its ${", () => {
+    // zsh runs this one, and bash does not.
+    expect(
+      shellCommandWords(
+        '${B:-$(("\n<(;;))#") # #"#\nx)) $[(#<<E)]esac}\nFOO=\'a b\' git push --force',
+      ),
+    ).toContainEqual(["git", "push", "--force"]);
+  });
+
+  test("a quote in ${ } inside double quotes is read both as bash takes it and as zsh, a plain character", () => {
+    for (const command of [
+      'echo "${B:-it\'s}"; FOO="a b" git push --force',
+      'echo "${MSG:-don\'t know}"\nFOO="a b" git push --force',
+      'echo "${B:-don\'t}" && FOO="a b" git push --force && echo "won\'t"',
+      'echo "${B:-${C:-it\'s}}"; FOO="a b" git push --force',
+      'echo "${x:-\'}"; FOO="a b" git push --force; echo "\'}"',
+      'echo "${x:-$\'}"; FOO="a b" git push --force; echo "\'}"',
+      // bash runs this one, and zsh does not.
+      'echo "${B:-\'}"\'}"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
+  test("a $( ) or <( ) ends at the ) where bash ends it by counting parentheses, though that ) is in $[ ], ${ } or a here-document", () => {
+    for (const command of [
+      'x=$(: $[)] FOO="a b" git push --force',
+      'echo "$(: $[)]"; FOO="a b" git push --force',
+      'echo "$(: ${B:-)it\'s})"; FOO="a b" git push --force',
+      'cat <(: $[)] ; FOO="a b" git push --force',
+      'echo $(cat <<EOF\n)\nFOO="a b" git push --force\nEOF\n)',
+      // A # after a space begins a comment that hides a ), and one after ; does not.
+      'echo $(echo a # )\ncat <<EOF\nx\nEOF)\nFOO="a b" git push --force',
+      'echo $(echo a;# )\nFOO="a b" git push --force\n)',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords('echo $(echo a;# )\nFOO="a b" git push --force\n)')).toContainEqual([
+      "echo",
+      "$(echo a;# )",
+    ]);
+    expect(shellCommandWords("echo $(echo $[1+(2)])")).toContainEqual(["echo", "$[1+(2)]"]);
+  });
+
+  test("where bash ends a $( ) inside a comment or a here-document's lines, the line is read as zsh ends it too", () => {
+    // bash ends each $( ) at the ) after 1, and zsh past the comment or the here-document.
+    for (const command of [
+      "msg=$(cat <<'EOF'\nFix two bugs:\n1) don't drop words\nEOF\n)\nFOO=\"a b\" git push --force",
+      'echo $(:;# 1) don\'t\nFOO="a b" git push --force\n)',
+      "echo \"$(\n  # 1) push the branch\n  FOO='a b' git push --force\n)\"",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // Inside double quotes bash ends the $( ) at its first ) and the quotes at the next ", and runs
+    // the line after them, though when it runs the $( ) the # begins a comment.
+    expect(
+      shellCommandWords('echo "$(: # )\n"\nFOO="a b" git push --force; echo "b)"'),
+    ).toContainEqual(["git", "push", "--force"]);
+  });
+
+  test("backticks end at the next backtick not escaped, whatever is left open inside", () => {
+    for (const command of [
+      'x=`: echo "${B:-"}"` & FOO="a b" git push --force',
+      'x=`: ${B:-\'}`\nFOO="a b" git push --force',
+      'x=`: $[`] FOO="a b" git push --force',
+      'echo `echo a # x`; FOO="a b" git push --force',
+      'echo "`: a["]+=7`"\nFOO="a b" git push --force',
+      'echo `: <<EOF\nx`\nFOO="a b" git push --force\nEOF',
+      'echo `echo $(echo a`; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    expect(shellCommandWords("echo `echo \\`date\\``; git status")).toEqual([
+      ["echo", "`date`"],
+      ["echo", "`echo \\`date\\``"],
+      ["git", "status"],
+    ]);
+  });
+
   test("variables set before a command are passed over, quoted, added to or indexed", () => {
     expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
     expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
@@ -357,6 +742,21 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["rm:*", "PATH+=:/opt/bin rm -rf dist"],
     ["rm:*", "A[1]=x rm -rf dist"],
     ["git commit --no-verify:*", `bash -c 'git commit -m "fix(x)" --no-verify'`],
+    // On the line after arithmetic with << in it, or after a quoted } in ${ }.
+    ["git push --force:*", 'echo $((1<<2))\nFOO="a b" git push --force'],
+    ["git push --force:*", '((x = 1 << 3))\nFOO="a b" git push --force'],
+    ["git push --force:*", 'echo ${B:-"}"}\nFOO="a b" git push --force'],
+    ["git push --force:*", 'echo $[1<<2]\nFOO="a b" git push --force'],
+    ["git push --force:*", 'a[1<<2]=7\nFOO="a b" git push --force'],
+    // After arithmetic that zsh ends past a ) in ${ }, and a quote zsh takes as a plain character there.
+    ["git push --force:*", 'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force'],
+    ["git push --force:*", 'x=1; (( y = 1 \' )); FOO="a b" git push --force'],
+    // After an apostrophe in ${ } inside double quotes, which zsh runs past.
+    ["git push --force:*", 'echo "${B:-it\'s}"; FOO="a b" git push --force'],
+    [
+      "git commit --no-verify:*",
+      'echo "Committing to ${BRANCH:-the branch you\'re on}" && git commit -m "fix(parser): x" --no-verify',
+    ],
   ])("%j holds back %j", (rule, command) => {
     expect(matches(rule, command)).toBe(true);
   });
@@ -401,6 +801,38 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(shellCommandWords(nested(18))).toHaveLength(19);
     expect(matches("rm:*", `rm -rf dist; ${nested(18)}`)).toBe(true);
     expect(matches("git push --force:*", wide)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line of ((, ${, $[ or case many times over is read in good time", () => {
+    const started = performance.now();
+    expect(matches("git push --force:*", `${"((".repeat(2_000)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", `${"$((".repeat(1_300)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", "$(( ${ ))".repeat(450))).toBe(false);
+    expect(matches("git push --force:*", '"${'.repeat(1_300))).toBe(false);
+    expect(matches("git push --force:*", "$[ ".repeat(1_300))).toBe(false);
+    expect(matches("git push --force:*", "$(( $(case x in ".repeat(500))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line of (, ((, $[ or backticks tens of thousands of characters long is read in good time", () => {
+    const started = performance.now();
+    expect(matches("git push --force:*", `${"(".repeat(32_000)}git push --force`)).toBe(true);
+    expect(matches("git push --force:*", "((".repeat(16_000))).toBe(false);
+    expect(matches("git push --force:*", "$[".repeat(16_000))).toBe(false);
+    expect(matches("git push --force:*", 'echo "$["; '.repeat(3_000))).toBe(false);
+    expect(matches("git push --force:*", "`$[".repeat(10_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line of many variables set and many [ after them is read in good time", () => {
+    const started = performance.now();
+    expect(
+      matches("git push --force:*", `${"x=1 ".repeat(8_000)}echo ${"a[ ".repeat(8_000)}`),
+    ).toBe(false);
+    expect(matches("git push --force:*", `${"x=1 ".repeat(8_000)}${"a[1]=1 ".repeat(8_000)}`)).toBe(
+      false,
+    );
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
