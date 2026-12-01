@@ -101,32 +101,53 @@ async function runningProcess() {
   };
 }
 
+/** Asks again every 20 ms until the answer is yes, for up to 10 seconds. */
+async function until(what: string, isTrue: () => Promise<boolean> | boolean) {
+  const deadline = Date.now() + 10_000;
+  while (!(await isTrue())) {
+    if (Date.now() > deadline) throw new Error(`${what} never happened`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 /**
  * A process that has ended and whose parent has not collected it, as an agent
- * killed outright under a launcher that waits on another: `sh` starts `true`
- * in the background, then becomes `sleep`, which never collects it. The
- * parent, which runs, is stopped when the test ends, and the zombie with it.
+ * killed outright under a launcher that waits on another: `sh` starts `sleep`
+ * in the background, then becomes `sleep` itself, which never collects it, and
+ * the background one is killed. It is killed only once `sh` has become
+ * `sleep`, since `sh` collects a child that ends before then, as dash on Linux
+ * does. The parent, which runs, is stopped when the test ends, and the zombie
+ * with it.
  */
 async function zombieProcess() {
-  const parent = spawn("/bin/sh", ["-c", "true & echo $!; exec sleep 60"], {
+  const parent = spawn("/bin/sh", ["-c", "sleep 60 & echo $!; exec sleep 60"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
-  onTestFinished(() => {
-    parent.kill("SIGKILL");
-  });
+  const parentPid = parent.pid as number;
   const lines = readline.createInterface({ input: parent.stdout });
   const pid = Number((await lines[Symbol.asyncIterator]().next()).value);
   lines.close();
+  onTestFinished(() => {
+    parent.kill("SIGKILL");
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already ended.
+    }
+  });
+  await until("the shell becoming sleep", () =>
+    execFileSync("ps", ["-o", "comm=", "-p", String(parentPid)], { encoding: "utf8" })
+      .trim()
+      .endsWith("sleep"),
+  );
+  process.kill(pid, "SIGKILL");
   const isZombie =
     process.platform === "linux"
       ? createZombieCheck()
       : async (asked: number) =>
           (await readProcessStatesWithPs([asked])).get(asked)?.state?.startsWith("Z") === true;
-  for (let tries = 0; !(await isZombie(pid)); tries += 1) {
-    if (tries > 100) throw new Error("the background process never ended");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return { pid, parentPid: parent.pid as number };
+  await until("the background process ending", () => isZombie(pid));
+  return { pid, parentPid };
 }
 
 describe("the status-file source, on a real folder", () => {
