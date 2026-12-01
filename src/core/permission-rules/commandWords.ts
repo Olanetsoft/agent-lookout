@@ -907,6 +907,8 @@ interface Frame {
   closeAt: number;
   /** Where it ends at the latest: at its own `closeAt`, or at that of the one it is inside. */
   limit: number;
+  /** Whether the command being read has had a redirection, after which bash reads no array's subscript. */
+  redirected: boolean;
 }
 
 function frameAt(end: string, from: number, closeAt: number, limit: number): Frame {
@@ -924,6 +926,7 @@ function frameAt(end: string, from: number, closeAt: number, limit: number): Fra
     wordTo: -1,
     closeAt,
     limit,
+    redirected: false,
   };
 }
 
@@ -1192,6 +1195,7 @@ function readAs(command: string, shell: Shell): Reading {
   const endCommand = () => {
     endWord();
     frame.next = "word";
+    frame.redirected = false;
     const words: string[] = [];
     const again: string[] = [];
     for (const [index, word] of frame.words.entries()) {
@@ -1276,13 +1280,15 @@ function readAs(command: string, shell: Shell): Reading {
   /**
    * Whether a `[` at `at` begins an array's subscript, as in `A[1<<2]=7`,
    * which bash reads to its `]` as part of the word: after a name, where a
-   * variable can be set, outside arithmetic. zsh reads the line otherwise.
+   * variable can be set, outside arithmetic and before any redirection. zsh
+   * reads the line otherwise.
    */
   const beginsSubscript = () => {
     const { word } = frame;
     if (shell !== "bash" || word === undefined || frame.next !== "word" || inArithmetic()) {
       return false;
     }
+    if (frame.redirected) return false;
     const start = at - word.length;
     if (!NAME.test(word) || command.slice(start, at) !== word) return false;
     if (start > 0 && !WORD_END.test(command[start - 1] as string)) return false;
@@ -1468,6 +1474,7 @@ function readAs(command: string, shell: Shell): Reading {
       // A redirection: a number before it is its own, and its target is no word of the command.
       if (frame.word !== undefined && /^\d+$/.test(frame.word)) dropWord();
       endWord();
+      frame.redirected = true;
       if (command.startsWith("<<<", at)) {
         frame.next = "target";
         at += 3;

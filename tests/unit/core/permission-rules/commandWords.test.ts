@@ -306,6 +306,18 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("after a redirection, bash reads no array's subscript, and [ is a plain character", () => {
+    expect(
+      shellCommandWords('2>/dev/null a[1 "${B:-\'}"\'}"; FOO="a b" git push --force; echo ]'),
+    ).toContainEqual(["git", "push", "--force"]);
+    for (const command of [
+      ">/dev/null a[1<<2]=7\ngit push\n2]=7\ngit status",
+      "x=1 2>&1 a[1<<2]=7\ngit push\n2]=7\ngit status",
+    ]) {
+      expect(shellCommandWords(command), command).toEqual([["a[1"], ["git", "status"]]);
+    }
+  });
+
   test("arithmetic that zsh ends past a ) in ${ } or $( ), or a case pattern there, is read as arithmetic too", () => {
     for (const command of [
       'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force',
