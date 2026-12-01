@@ -956,10 +956,11 @@ function opening(end: string): string {
  * `${ }`, a `}` inside a `$( )` outside double quotes ends one, a `)`
  * inside a `${ }` or a `$[ ]` ends a `$( )` or arithmetic, and a single
  * quote in a `${ }` is one inside double quotes too, as bash reads them.
- * zsh reads each of these otherwise (`zshPastPart`), and a line with one is
- * read both ways. In a `$( )` or `<( )` outside double quotes, whose text
- * begins at `comments`, a `#` there or after a space, a tab or a line break
- * begins a comment to the end of its line.
+ * zsh reads each of these otherwise (`zshPastPart`), the `{` outside double
+ * quotes only, and a line with one is read both ways. In a `$( )` or `<( )`
+ * outside double quotes, whose text begins at `comments`, a `#` there or
+ * after a space, a tab or a line break begins a comment to the end of its
+ * line.
  */
 function pastPart(
   command: string,
@@ -1054,8 +1055,9 @@ function caseAt(command: string, at: number, part: ZshPart): number {
  * `$(( ))` or `$[ ]`, whose `first` part says which. In arithmetic and
  * inside double quotes, a `${ }` there among them, a single quote and `$'`
  * are plain characters, and in arithmetic a double quote too. A `${ }`
- * holds its own `)`, and a `$( )` is passed over whole, with its quotes, its
- * parentheses and the patterns of a `case` in it.
+ * holds its own `)`, and elsewhere a `{` in it opens a pair of braces that
+ * its next `}` ends, as in `${B:-{}x}`. A `$( )` is passed over whole, with
+ * its quotes, its parentheses and the patterns of a `case` in it.
  */
 function zshPastPart(
   command: string,
@@ -1092,8 +1094,12 @@ function zshPastPart(
       if (!part.math) parts.push(zshPart('"', true));
     } else if ((char === "'" || (char === "$" && next === "'")) && !part.plainQuotes) {
       at = pastSingleQuote(command, at, char === "$", limit);
-    } else if (char === opening(part.end)) part.open += 1;
-    else if (char === part.end && part.open > 0) part.open -= 1;
+    } else if (
+      char === opening(part.end) ||
+      (char === "{" && part.end === "}" && !part.plainQuotes)
+    ) {
+      part.open += 1;
+    } else if (char === part.end && part.open > 0) part.open -= 1;
   }
   return -1;
 }

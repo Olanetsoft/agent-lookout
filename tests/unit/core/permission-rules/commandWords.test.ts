@@ -355,12 +355,31 @@ describe("every command in a line, read a second time as the shell reads it", ()
       ["echo ${B:-`echo }`}", "${B:-`echo }`}"],
       ["echo ${B:-$(echo '}')}", "${B:-$(echo '}')}"],
       ["echo ${B:-$'\\'}'}", "${B:-$'\\'}'}"],
-      ["echo ${B:-{a}", "${B:-{a}"],
+      ['echo "${B:-{a}"', "${B:-{a}"],
     ]) {
       expect(shellCommandWords(`${command}\nFOO="a b" git push --force`), command).toEqual([
         ["echo", word],
         ["git", "push", "--force"],
       ]);
+    }
+    // Outside double quotes, zsh counts the {, and the line is read that way too.
+    const open = shellCommandWords('echo ${B:-{a}\nFOO="a b" git push --force');
+    expect(open).toContainEqual(["echo", "${B:-{a}"]);
+    expect(open).toContainEqual(["git", "push", "--force"]);
+  });
+
+  test("a { in ${ } outside double quotes opens a pair of braces to zsh, which a } then ends", () => {
+    for (const command of [
+      'x=${B:-{} #}; FOO="a b" git push --force',
+      'echo ${B:-{} #}; FOO="a b" git push --force',
+      'echo ${B:-{} <<E}\nFOO="a b" git push --force',
+      'echo ${B:-{}<<:}\nFOO="a b" git push --force',
+      "x=${B:-{} echo }y git push --force",
+      'echo ${B:-${C:-{} #}}; FOO="a b" git push --force',
+      // Inside double quotes zsh does not count it, and bash does not run this one.
+      'echo "${B:-{\'}"; FOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
     }
   });
 
