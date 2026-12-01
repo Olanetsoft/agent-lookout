@@ -463,6 +463,12 @@ describe("an allow rule never answers a command that could change the rules", ()
       decision: "allow",
     });
     expect(decideByRules([allowInit], bash("git init repo"))).toMatchObject({ decision: "allow" });
+    const allowInitDb = rule({ decision: "allow", tool: "Bash", command: "git init-db:*" });
+    expect(decideByRules([allowInitDb], bash("git init-db --template=./t repo"))).toBeNull();
+    expect(decideByRules([allowInitDb], bash("git init-db --te ./t repo"))).toBeNull();
+    expect(decideByRules([allowInitDb], bash("git init-db repo"))).toMatchObject({
+      decision: "allow",
+    });
   });
 
   test("git filter-branch's filters, git daemon's hook and git instaweb's server and browser", () => {

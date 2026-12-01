@@ -934,6 +934,11 @@ describe("a template whose hooks a new repository runs", () => {
     ["git-clone --template=./t https://github.com/owner/repo.git"],
     ["git init --template=./t repo"],
     ["git init --t=./t repo"],
+    // git init-db is git init by its older name.
+    ["git init-db --template=./t repo"],
+    ["git init-db --te ./t repo"],
+    ["git -C dir init-db --template ./t"],
+    ["git-init-db --template=./t repo"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
@@ -950,6 +955,7 @@ describe("a template whose hooks a new repository runs", () => {
     ["git clone --reference ../cache https://github.com/owner/repo.git"],
     ["git clone --no-template https://github.com/owner/repo.git"],
     ["git init -b main repo"],
+    ["git init-db repo"],
     // git commit's template is the message to start from.
     ["git commit --template=message.txt"],
     ["git commit -t message.txt"],

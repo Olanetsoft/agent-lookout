@@ -412,9 +412,10 @@ const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
  * that subcommand only, as `git commit --template` names the message to start
  * from and `git merge --commit` is ordinary:
  *
- * - `git clone --template` and `git init --template` name a folder that git
- *   copies into the new repository, its hooks and settings with it, and those
- *   hooks run during the clone and at each git command there after.
+ * - `git clone --template` and `git init --template`, and `git init-db`'s,
+ *   which is git init by its older name, name a folder that git copies into
+ *   the new repository, its hooks and settings with it, and those hooks run
+ *   during the clone and at each git command there after.
  * - `git filter-branch`'s `--setup` and its seven filters are shell code it
  *   runs once before it begins, and for each commit or tag.
  * - `git daemon --access-hook` is run before each request it serves.
@@ -442,6 +443,7 @@ const GIT_OPTIONS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, readonly string[]> = n
     ],
   ],
   ["init", ["template"]],
+  ["init-db", ["template"]],
   ["instaweb", ["browser", "httpd"]],
 ]);
 
