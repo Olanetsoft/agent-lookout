@@ -13,8 +13,10 @@ import {
 } from "@collector/adapters/kiro-cli/index";
 import { lstart } from "@tests/fixtures/antigravity";
 import {
+  BUCKET,
   DAY,
   HOME,
+  KIRO_HOME,
   LOCKED_AT,
   MINUTE,
   NOW,
@@ -55,7 +57,7 @@ export function kiroCliAdapterFor(files: MemoryFiles, options: KiroCliAdapterOpt
   });
 }
 
-/** Writes a V3 session: its header, its log when given, and its lock when given. */
+/** Writes a V3 session, in the fixture's bucket or the one given: its header, its log when given, and its lock when given. */
 export function writeV3(
   files: MemoryFiles,
   id: string,
@@ -64,14 +66,16 @@ export function writeV3(
     lock,
     header = {},
     writtenAt = NOW - MINUTE,
+    bucket = BUCKET,
   }: {
     log?: string;
     lock?: string;
     header?: Record<string, unknown>;
     writtenAt?: number;
+    bucket?: string;
   } = {},
 ) {
-  const paths = v3Paths(id);
+  const paths = v3Paths(id, KIRO_HOME, bucket);
   files.write(paths.header, v3Header(id, header), { mtimeMs: writtenAt });
   if (log !== undefined) files.write(paths.log, log, { mtimeMs: writtenAt });
   if (lock !== undefined) files.write(paths.lock, lock, { mtimeMs: LOCKED_AT });

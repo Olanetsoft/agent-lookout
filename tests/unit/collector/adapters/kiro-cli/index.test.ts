@@ -769,6 +769,28 @@ describe("the Kiro CLI adapter", () => {
     expect(await listedNow(MINUTE)).toEqual([2, 1]);
   });
 
+  test("lists the sessions folder again only when its modified time moves, so a session in a new bucket shows at once", async () => {
+    const files = memoryFiles(() => NOW);
+    const clock = handClock(NOW);
+    const root = sessionsDir();
+    writeV3(files, V3, { log: v3TurnStart(), lock: LOCK });
+    const adapter = kiroCliAdapterFor(files, { now: clock.now });
+    await adapter.poll();
+    const listedNow = async () => {
+      files.forget();
+      clock.advance(2_000);
+      const { sessions } = await adapter.poll();
+      return [sessions.length, files.count("readdir", (target) => target === root)];
+    };
+    expect(await listedNow()).toEqual([1, 0]);
+    writeV3(files, v3IdOf(2), { log: v3TurnStart(), lock: LOCK, bucket: "1b2c3d4e5f6a7b8c" });
+    expect(await listedNow()).toEqual([1, 0]);
+    // The new bucket's folder moves the sessions folder's time.
+    files.touch(root, NOW + 5_000);
+    expect(await listedNow()).toEqual([2, 1]);
+    expect(await listedNow()).toEqual([2, 0]);
+  });
+
   test("between sweeps, opens no lock in a settled session's folder that a link has taken the place of", async () => {
     const files = memoryFiles(() => NOW);
     const clock = handClock(NOW);
