@@ -1540,7 +1540,7 @@ function readAs(command: string, shell: Shell): Reading {
    * parentheses (`pastPart`), outside double quotes with its comments,
    * whatever is read inside. Each ends at the latest where the frame it is
    * in does, or at the `]` of the array's subscript it is in. A comment in
-   * it goes on to the next line after a backslash where bash takes out the
+   * one that ends goes on to the next line after a backslash where bash takes out the
    * two: after any in a `$( )` or `<( )` outside double quotes, which bash
    * reads with their comments, and after one not escaped in backticks, as
    * zsh does too, and in a `$( )` inside double quotes.
@@ -1560,7 +1560,7 @@ function readAs(command: string, shell: Shell): Reading {
       joins = quoted ? "odd" : "any";
     }
     const capped = closeAt === -1 && limit < frame.limit;
-    // In one that does not end, which neither shell runs, no line is joined, so none is hidden.
+    // In one that does not end, no line is joined, so none is hidden.
     if (closeAt === -1) joins = "none";
     frame = frameAt(end, at, closeAt, closeAt === -1 ? limit : closeAt, joins);
     frame.capped = capped;
