@@ -1299,6 +1299,8 @@ function zshPastPart(
       parts.pop();
       ends.set(keyOf(part), { to: at, limit });
     } else if (part.end === "`") continue;
+    // zsh reads `$$` as one parameter, whose second `$` begins nothing.
+    else if (char === "$" && next === "$") at += 1;
     else if (part.end === ")" && !part.math && char === "#" && beginsComment(at - 1, part)) {
       const lineEnd = command.indexOf("\n", at);
       at = lineEnd === -1 ? limit : Math.min(lineEnd, limit);
@@ -1438,7 +1440,7 @@ interface Reading {
   runLines: string[];
   /**
    * Whether zsh may read the line otherwise than bash: it holds a `${ }`,
-   * arithmetic, an array's subscript or a `$$` before `{`, `(` or `[`; bash
+   * arithmetic, an array's subscript or a `$$` before `{` or `[`; bash
    * ends a `$( )` or backticks where this reading would not, or inside a
    * comment or a here-document's lines; or bash joins the line of a comment
    * to the next.
@@ -1634,6 +1636,26 @@ function readAs(command: string, shell: Shell): Reading {
     frame = frames.at(-1) as Frame;
     add(command.slice(from, to), READ_ALREADY);
   };
+  /**
+   * Adds `$$`, the shell's own process number, to the word as one parameter,
+   * as bash reads it outside double quotes and zsh does, so its second `$`
+   * begins nothing. zsh reads a `[ ]` or `{ }` after it as part of the word,
+   * up to the `]` or `}` that ends it, as in `$$[1]` or `$${a b}`, and bash
+   * does not, so a line with one is read as zsh reads it too.
+   */
+  const dollars = () => {
+    add("$$");
+    at += 2;
+    const after = command[at];
+    if (after !== "[" && after !== "{") return;
+    zshMayDiffer = true;
+    if (shell === "bash") return;
+    const kind = zshPart(after === "[" ? "]" : "}", frame.quoted);
+    const end = zshPastPart(command, at + 1, kind, latest(), ends);
+    if (end === -1) return;
+    add(command.slice(at, end));
+    at = end;
+  };
   /** Adds a `${ }` to the word whole, and goes past it, though not past the arithmetic it is in. */
   const braced = () => {
     zshMayDiffer = true;
@@ -1719,6 +1741,9 @@ function readAs(command: string, shell: Shell): Reading {
       else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
         add(next);
         at += 1;
+      } else if (char === "$" && next === "$" && shell === "zsh") {
+        dollars();
+        continue;
       } else if (char === "$" && next === "(") {
         substitution();
         continue;
@@ -1762,12 +1787,8 @@ function readAs(command: string, shell: Shell): Reading {
       }
       add(text);
       if (at < frame.limit) at += 1;
-    } else if (char === "$" && next === "$" && shell === "bash") {
-      // Outside double quotes bash reads `$$` as one parameter, so its second `$` begins nothing.
-      // zsh may read a `{`, `(` or `[` after it otherwise.
-      if ("{([".includes(command[at + 2] ?? "")) zshMayDiffer = true;
-      add("$$");
-      at += 2;
+    } else if (char === "$" && next === "$") {
+      dollars();
     } else if (char === "$" && next === "(") {
       substitution();
     } else if (char === "$" && next === "[") {
