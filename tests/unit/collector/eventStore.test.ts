@@ -115,12 +115,19 @@ test("an id no event held has leaves since to decide, as without one", () => {
   expect(store.list({ after: "claude-code:gone@100:status-changed" })).toEqual(store.list());
 });
 
-test("with two events of one id, those added after the first are listed", () => {
+test("with two events of one id, those added after the first are listed, each time until one of its own id follows", () => {
   const store = createEventStore();
   store.add([event(10, "a"), event(10, "b"), event(10, "a")]);
-  expect(
-    store.list({ since: 10, after: event(10, "a").id }).map((item) => item.sessionName),
-  ).toEqual(["demo-a", "demo-b"]);
+  for (let ask = 0; ask < 2; ask += 1) {
+    expect(
+      store.list({ since: 10, after: event(10, "a").id }).map((item) => item.sessionName),
+    ).toEqual(["demo-a", "demo-b"]);
+  }
+  store.add([event(11)]);
+  expect(store.list({ since: 10, after: event(10, "a").id }).map((item) => item.at)).toEqual([
+    11, 10, 10,
+  ]);
+  expect(store.list({ since: 11, after: event(11).id })).toEqual([]);
 });
 
 test("a response never carries more than 200 events, and they are the newest", () => {

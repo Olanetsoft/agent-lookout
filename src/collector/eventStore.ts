@@ -12,7 +12,8 @@ export interface EventStore {
    * id, whatever their times are, so a caller that passes the id of the first
    * event it was last given is given each once, also when two are added in the
    * same millisecond or the clock is set back. Of two events with one id, the
-   * one added earlier counts.
+   * one added earlier counts, so those added after it are given again on each
+   * ask, until one with an id of its own is added.
    *
    * Without `after`, or when no event held has that id, `since` keeps only the
    * events added after the first at that time and those at it added right after
