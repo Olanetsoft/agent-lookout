@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import path from "node:path";
@@ -249,6 +250,8 @@ describe("with nothing waiting", () => {
       idle: 1,
       stale: 0,
       waiting: [],
+      notConnected: [],
+      connecting: [],
     });
   }, 20_000);
 });
@@ -626,15 +629,26 @@ describe("agent-lookout start, as a process", () => {
   /**
    * This clone's own code, serving a stand-in for dist/, so no build is needed
    * or read, started on a port the system picks. Resolves once it has printed
-   * where it runs.
+   * where it runs. With `toFile`, it prints to a file, as a start in the
+   * background does. With `terminal`, its output says it is a terminal's, as
+   * Node says of a real one, so the test needs no terminal of its own.
    */
-  async function startClone() {
+  async function startClone({ toFile = false, terminal = false } = {}) {
     const clone = await packageFolder(
       { "dist/index.html": "<!doctype html><title>Agent Lookout</title>" },
       ["src", "node_modules"],
     );
     const home = await tempDir();
-    const child = spawn(process.execPath, [clone.program, "--port", "0"], {
+    const log = path.join(home, "agent-lookout.log");
+    const output = toFile ? openSync(log, "w") : "pipe";
+    const asTerminal = terminal
+      ? [
+          `--import=data:text/javascript,${encodeURIComponent(
+            'for (const stream of [process.stdout, process.stderr]) Object.defineProperty(stream, "isTTY", { value: true });',
+          )}`,
+        ]
+      : [];
+    const child = spawn(process.execPath, [...asTerminal, clone.program, "--port", "0"], {
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
         HOME: home,
@@ -676,26 +690,28 @@ describe("agent-lookout start, as a process", () => {
         AGENT_LOOKOUT_HISTORY: "off",
         AGENT_LOOKOUT_SETTINGS_FILE: NO_SETTINGS_FILE,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", output, output],
     });
+    if (typeof output === "number") closeSync(output);
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
     onTestFinished(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       await exited;
     });
-    let printed = "";
-    child.stdout.on("data", (chunk: Buffer) => (printed += chunk.toString("utf8")));
-    child.stderr.on("data", (chunk: Buffer) => (printed += chunk.toString("utf8")));
+    let piped = "";
+    child.stdout?.on("data", (chunk: Buffer) => (piped += chunk.toString("utf8")));
+    child.stderr?.on("data", (chunk: Buffer) => (piped += chunk.toString("utf8")));
+    const printed = () => (toFile ? readFileSync(log, "utf8") : piped);
 
     // The two lines can arrive in separate chunks, so wait for the second as well.
     await vi.waitFor(
-      () => expect(printed).toMatch(/is running at http:\/\/127\.0\.0\.1:\d+\n.*\n/),
+      () => expect(printed()).toMatch(/is running at http:\/\/127\.0\.0\.1:\d+\n.*\n/),
       {
         timeout: 15_000,
       },
     );
-    const port = Number(/127\.0\.0\.1:(\d+)/.exec(printed)?.[1]);
-    return { child, exited, port, printed: () => printed };
+    const port = Number(/127\.0\.0\.1:(\d+)/.exec(printed())?.[1]);
+    return { child, exited, port, printed };
   }
 
   test("serves the dist/ beside bin/ on the port it is given, and prints the address", async () => {
@@ -714,6 +730,48 @@ describe("agent-lookout start, as a process", () => {
       const { child, exited, port } = await startClone();
       expect((await request(port, "/api/health")).status).toBe(200);
       child.kill("SIGINT");
+      expect(await exited).toBe(0);
+    },
+    30_000,
+  );
+
+  // As `nohup npx --yes agent-lookout > agent-lookout.log 2>&1 &` starts it.
+  // Node does not keep the SIGHUP that nohup ignores, so what is checked is
+  // Agent Lookout's own answer to it, which a closing terminal sends.
+  test.skipIf(process.platform === "win32")(
+    "printing to a file, it keeps running when its terminal closes",
+    async () => {
+      const { child, port, printed } = await startClone({ toFile: true });
+      child.kill("SIGHUP");
+      child.kill("SIGHUP");
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+      expect((await request(port, "/api/health")).status).toBe(200);
+      expect(printed()).toContain("Press Ctrl+C to stop.");
+    },
+    30_000,
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "in a terminal, it stops with 0 when that terminal closes",
+    async () => {
+      const { child, exited, port } = await startClone({ terminal: true });
+      expect((await request(port, "/api/health")).status).toBe(200);
+      child.kill("SIGHUP");
+      expect(await exited).toBe(0);
+    },
+    30_000,
+  );
+
+  // As `agent-lookout 2>&1 | tee agent-lookout.log` prints, in a terminal
+  // that also ends tee as it closes.
+  test.skipIf(process.platform === "win32")(
+    "printing to a pipe, it stops with 0 when its terminal closes",
+    async () => {
+      const { child, exited, port } = await startClone();
+      expect((await request(port, "/api/health")).status).toBe(200);
+      child.kill("SIGHUP");
       expect(await exited).toBe(0);
     },
     30_000,

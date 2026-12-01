@@ -119,7 +119,7 @@ describe("help", () => {
   });
 
   test("says what each exit code means", () => {
-    expect(HELP).toContain("0  Nothing needs you");
+    expect(HELP).toContain("0  Nothing needs you on the computers that were read\n");
     expect(HELP).toContain("1  One or more sessions need you");
     expect(HELP).toContain(
       [

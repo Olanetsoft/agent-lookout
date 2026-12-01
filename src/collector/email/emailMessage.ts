@@ -1,3 +1,4 @@
+import { SENDS_PER_HOUR } from "../../core/api.ts";
 import { clockAt, durationInWords } from "../../core/duration.ts";
 import { surfaceLabel, type Session } from "../../core/sessions/session.ts";
 import { overPhrase, sessionTitle, waitingPhrase } from "../../core/notices/waiting.ts";
@@ -11,7 +12,9 @@ import {
   waitedInWords,
   WHILE_QUIET,
 } from "../../core/time-rules/timeRulesWords.ts";
+import { HELD_BACK, heldLine, heldPhrase } from "../outbound/heldWords.ts";
 import type {
+  HeldFacts,
   OverFacts,
   ReminderFacts,
   SummaryFacts,
@@ -34,7 +37,9 @@ import { EMAIL_TO_ENV } from "./emailSettings.ts";
  * The time rules add two more. A reminder of a long wait, and each repeat of
  * it, is the email of a wait, with a subject that says how long it has waited. A summary of quiet
  * hours names each session that waited, finished, failed or ended while they
- * held, with how long and when, and nothing else of them.
+ * held, with how long and when, and nothing else of them. So does the one
+ * email for the sessions that finished, failed or ended while the hourly limit
+ * held them back, with when each was seen.
  */
 export interface EmailContent {
   subject: string;
@@ -142,6 +147,27 @@ export function summaryEmail(facts: SummaryFacts): EmailContent {
   );
   return {
     subject: oneLine(`${WHILE_QUIET}: ${summaryLine(items, 3)}`, 160),
+    text: `${lines.join("\n")}\n`,
+  };
+}
+
+/**
+ * The email for the sessions that finished, failed or ended while the hourly
+ * limit held them back, with a subject that names the first few: "Held back by
+ * the hourly limit: billing-webhooks finished and search-indexing ended". Its
+ * body gives each kept its own line, with when it was seen, and counts the rest.
+ */
+export function heldEmail(facts: HeldFacts): EmailContent {
+  const { items, more, now } = facts;
+  const lines = [
+    `The limit of ${SENDS_PER_HOUR} emails an hour held these back:`,
+    "",
+    ...items.map((item) => `${heldPhrase(item)} at ${clockAt(item.seenAt, now)}.`),
+  ];
+  if (more > 0) lines.push(`And ${more} more.`);
+  lines.push("", SENT_BY);
+  return {
+    subject: oneLine(`${HELD_BACK}: ${heldLine(facts, 3)}`, 160),
     text: `${lines.join("\n")}\n`,
   };
 }

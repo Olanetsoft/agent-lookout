@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 
 import { sessionResumeCommand } from "@core/mapping/claudeCodeResume";
 import { isRemoteSource, type Session, type SourceHealth } from "@core/sessions/session";
+import { unseenMachines, unseenSentence } from "@core/remotes/unseenMachines";
 import { SessionRow } from "@dashboard/components/sessions/SessionRow";
 import { Count, SessionsBoard } from "@dashboard/components/sessions/SessionsBoard";
 import { LeftRunning } from "@dashboard/components/stop/LeftRunning";
@@ -20,8 +21,6 @@ import {
   overviewSources,
   showsAgents,
   sourceNames,
-  unseenMachines,
-  unseenSentence,
 } from "@dashboard/lib/sources/sources";
 import { jumpWay } from "@dashboard/lib/sessions/status";
 import type { SessionsLayout } from "@dashboard/lib/shell/sessionsLayout";

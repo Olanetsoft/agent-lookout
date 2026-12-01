@@ -8,6 +8,7 @@ import {
   type SessionEvent,
   type SourceHealth,
 } from "@core/sessions/session";
+import { nothingNeedsYou, unseenMachines, unseenSentence } from "@core/remotes/unseenMachines";
 import { waitingLabel } from "@core/notices/waiting";
 import { CountsRow, NOT_KNOWN } from "@dashboard/components/hero/CountsRow";
 import { WaitedOnYou } from "@dashboard/components/hero/WaitedOnYou";
@@ -36,13 +37,7 @@ import {
   waitingSessions,
   type CountState,
 } from "@dashboard/lib/sessions/sessions";
-import {
-  agentLabel,
-  showsAgents,
-  sourceNames,
-  unseenMachines,
-  unseenSentence,
-} from "@dashboard/lib/sources/sources";
+import { agentLabel, showsAgents, sourceNames } from "@dashboard/lib/sources/sources";
 import { surfaceLabel, waitingDetail } from "@dashboard/lib/sessions/status";
 import { openFromLink, sessionHref } from "@dashboard/lib/shell/sessionDetails";
 import { cn } from "@dashboard/lib/utils";
@@ -487,8 +482,8 @@ function lastWaitNote(last: LastWait, from: number): ReactNode {
 
 /** Which machines' sessions the quiet hero can speak for, and which it cannot. */
 interface Seen {
-  /** The other machines read, "gpu", named with this computer. */
-  connected: readonly Pick<SourceHealth, "label">[];
+  /** "Nothing needs you", or "Nothing on this computer or gpu needs you" while a machine is not read. */
+  title: string;
   /** Why the others cannot be spoken for, or null when every one is read. */
   unseen: string | null;
 }
@@ -518,10 +513,7 @@ function Quiet({
   onOpen?: () => void;
   seen: Seen;
 }) {
-  const places = ["this computer", ...seen.connected.map((source) => source.label)];
-  const where =
-    places.length > 1 ? `${places.slice(0, -1).join(", ")} or ${places.at(-1)}` : places[0];
-  const title = seen.unseen === null ? "Nothing needs you" : `Nothing on ${where} needs you`;
+  const { title } = seen;
   const last = waits?.lastWait ?? null;
   // The bars under the hero can show a wait the page could not say was the last.
   const none = waits !== null && waits.sessions.length === 0;
@@ -695,7 +687,7 @@ export function HeroPanel({
   // What the hero can speak for: this computer, and each other machine that is read.
   const unseen = unseenMachines(sources);
   const seen: Seen = {
-    connected: sources.filter((source) => isRemoteSource(source.id) && source.state === "ok"),
+    title: nothingNeedsYou(sources),
     unseen: unseenSentence(unseen),
   };
   const lookingHere = sources.some(

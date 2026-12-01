@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import {
   createOutboundChannel,
+  MAX_HELD_KEPT,
+  type HeldFacts,
   type OverFacts,
   type ReminderFacts,
   type SendOutcome,
@@ -49,6 +51,8 @@ function channel(events: readonly NoticeEvent[], clock: { now: number }) {
     overMessage: (facts) => `${facts.event} ${facts.session.name}`,
     reminderMessage: (facts) => `reminder ${facts.session.name}`,
     summaryMessage: (facts) => `summary ${facts.items.length}`,
+    heldMessage: (facts) =>
+      `held ${facts.items.map((item) => `${item.event} ${item.session.name}`).join(", ")}${facts.more > 0 ? ` and ${facts.more} more` : ""}`,
     send: (words) => {
       sent.push(words);
       return Promise.resolve<SendOutcome>({ sent: true });
@@ -88,11 +92,96 @@ describe("createOutboundChannel", () => {
 
     clock.now = T0 + 2_000 + HOUR_MS;
     await both([]);
-    expect(second.sent.slice(SENDS_PER_HOUR, SENDS_PER_HOUR + 2)).toEqual([
-      "ended session-1",
-      "ended session-2",
+    // The ends the hour held back go as one.
+    expect(second.sent.slice(SENDS_PER_HOUR)).toEqual([
+      `held ${many(waiting)
+        .map((session) => `ended ${session.name}`)
+        .join(", ")}`,
     ]);
     expect(first.sent).toHaveLength(SENDS_PER_HOUR);
+  });
+
+  test("at 25 finishes an hour a wait still goes within the hour, and the finishes held back go as one", async () => {
+    const clock = { now: T0 };
+    const { made, sent } = channel(["needs-you", "finished"], clock);
+    const every = HOUR_MS / 25;
+    const finishes = 125;
+    const waiter = finishes + 1;
+    // The wait begins three hours in, once the hour has long been full.
+    const begins = 75;
+    const sessions = (done: number) => [
+      ...Array.from({ length: finishes }, (_, index) =>
+        index < done ? { ...working(index + 1), status: "finished" as const } : working(index + 1),
+      ),
+      done >= begins ? waiting(waiter) : working(waiter),
+    ];
+    made.handle(snapshot(sessions(0)));
+    let waitWent: number | null = null;
+    for (let done = 1; done <= finishes; done += 1) {
+      clock.now = T0 + done * every;
+      made.handle(snapshot(sessions(done)));
+      await made.settled();
+      if (waitWent === null && sent.includes(`wait session-${waiter}`)) waitWent = clock.now;
+    }
+
+    expect(waitWent).not.toBeNull();
+    expect((waitWent ?? Infinity) - (T0 + begins * every)).toBeLessThanOrEqual(HOUR_MS);
+    // Every finish is told once, alone or in one that names the held.
+    const told = sent.flatMap((words) =>
+      words.startsWith("held ") ? words.slice(5).split(", ") : [words],
+    );
+    expect(told.filter((words) => words.startsWith("finished "))).toHaveLength(
+      new Set(told.filter((words) => words.startsWith("finished "))).size,
+    );
+    expect(sent.some((words) => words.startsWith("held "))).toBe(true);
+  });
+
+  test("finishes held back past what is kept are counted, not named", async () => {
+    const clock = { now: T0 };
+    const { made, sent } = channel(["finished"], clock);
+    const all = SENDS_PER_HOUR + MAX_HELD_KEPT + 5;
+    const ids = Array.from({ length: all }, (_, index) => index + 1);
+    const finishedFrom = (last: number) =>
+      ids.map((n) => (n <= last ? { ...working(n), status: "finished" as const } : working(n)));
+    made.handle(snapshot(ids.map(working)));
+    // The first fill the hour, and the rest are held back.
+    clock.now = T0 + 2_000;
+    made.handle(snapshot(finishedFrom(SENDS_PER_HOUR)));
+    clock.now = T0 + 4_000;
+    made.handle(snapshot(finishedFrom(all)));
+    clock.now = T0 + 2_000 + HOUR_MS;
+    made.handle(snapshot(finishedFrom(all)));
+    await made.settled();
+
+    expect(sent).toHaveLength(SENDS_PER_HOUR + 1);
+    const held = ids.slice(SENDS_PER_HOUR, SENDS_PER_HOUR + MAX_HELD_KEPT);
+    expect(sent.at(-1)).toBe(
+      `held ${held.map((n) => `finished session-${n}`).join(", ")} and 5 more`,
+    );
+  });
+
+  test("once some held back are counted, so is each later one, and those named stay the first", async () => {
+    const clock = { now: T0 };
+    const { made, sent } = channel(["finished"], clock);
+    const first = MAX_HELD_KEPT + 10;
+    const ids = Array.from({ length: first + 5 }, (_, index) => index + 1);
+    const finishedFrom = (last: number) =>
+      ids.map((n) => (n <= last ? { ...working(n), status: "finished" as const } : working(n)));
+    made.handle(snapshot(ids.map(working)));
+    clock.now = T0 + 2_000;
+    made.handle(snapshot(finishedFrom(first)));
+    // Five more finish while the hour is full.
+    clock.now = T0 + 600_000;
+    made.handle(snapshot(finishedFrom(ids.length)));
+    clock.now = T0 + 2_000 + HOUR_MS;
+    made.handle(snapshot(finishedFrom(ids.length)));
+    await made.settled();
+
+    expect(sent).toHaveLength(SENDS_PER_HOUR + 1);
+    const named = ids.slice(SENDS_PER_HOUR, MAX_HELD_KEPT);
+    expect(sent.at(-1)).toBe(
+      `held ${named.map((n) => `finished session-${n}`).join(", ")} and 15 more`,
+    );
   });
 
   test("a message that cannot be written stops nothing, and the next is still sent", async () => {
@@ -111,6 +200,7 @@ describe("createOutboundChannel", () => {
       overMessage: () => "",
       reminderMessage: () => "",
       summaryMessage: () => "",
+      heldMessage: () => "",
       send: (words) => {
         sent.push(words);
         return Promise.resolve<SendOutcome>({ sent: true });
@@ -133,6 +223,7 @@ describe("what a waiting session is asking", () => {
   function recording(asking: boolean, clock: { now: number }, afterMs = 0) {
     const waits: WaitFacts[] = [];
     const overs: OverFacts[] = [];
+    const helds: HeldFacts[] = [];
     const made = createOutboundChannel({
       events: ["needs-you", "finished", "ended"],
       afterMs,
@@ -147,11 +238,15 @@ describe("what a waiting session is asking", () => {
       },
       reminderMessage: () => "reminder",
       summaryMessage: () => "summary",
+      heldMessage: (facts) => {
+        helds.push(facts);
+        return "held";
+      },
       send: () => Promise.resolve<SendOutcome>({ sent: true }),
       failure: "it could not be sent",
       now: () => clock.now,
     });
-    return { made, waits, overs };
+    return { made, waits, overs, helds };
   }
   const askingFor = (n: number, text: string): Session => ({
     ...waiting(n),
@@ -250,6 +345,26 @@ describe("what a waiting session is asking", () => {
     expect(JSON.stringify(overs)).not.toMatch(/npm (test|publish)/);
   });
 
+  test("sessions the hourly limit held back as they finished or ended are handed over without it", async () => {
+    const clock = { now: T0 };
+    const { made, helds } = recording(true, clock);
+    const many = Array.from({ length: SENDS_PER_HOUR + 2 }, (_, index) => index + 1);
+    made.handle(snapshot(many.map((n) => askingFor(n, `Run: npm test ${n}`))));
+    clock.now = T0 + 4_000;
+    made.handle(snapshot([]));
+    clock.now = T0 + 4_000 + HOUR_MS;
+    made.handle(snapshot([]));
+    await made.settled();
+
+    expect(helds).toHaveLength(1);
+    expect(helds[0]?.items.map((facts) => facts.event)).toEqual(["ended", "ended"]);
+    for (const facts of helds[0]?.items ?? []) {
+      expect(facts).not.toHaveProperty("asking");
+      expect(facts.session).not.toHaveProperty("waitingText");
+    }
+    expect(JSON.stringify(helds)).not.toContain("npm test");
+  });
+
   test("neither the last result nor the hourly limit says anything of it", async () => {
     const clock = { now: T0 };
     const { made } = recording(true, clock);
@@ -294,6 +409,8 @@ describe("the time rules", () => {
               : `${item.session.name} ${item.event}`,
           )
           .join(", ")}`,
+      heldMessage: (facts) =>
+        `held ${facts.items.map((item) => `${item.session.name} ${item.event}`).join(", ")}`,
       send: (words) => {
         sent.push(words);
         return Promise.resolve<SendOutcome>({ sent: true });
@@ -610,6 +727,35 @@ describe("the time rules", () => {
     expect(sent).toEqual(["wait session-1 0m"]);
   });
 
+  test("a reminder due takes the one send the hourly limit lets go before a finish it held back", async () => {
+    const { poll, sent } = ruled(["needs-you", "finished"], 0);
+    const noon = new Date(2026, 9, 5, 12, 0).getTime();
+    const others = Array.from({ length: SENDS_PER_HOUR }, (_, index) => index + 2);
+    await poll(noon, REMINDING, [working(1), ...others.map(working)]);
+    await poll(noon + 2_000, REMINDING, [waitingSince(1, noon + 2_000), ...others.map(working)]);
+    // The finishes fill the hour, and the last is held back.
+    await poll(noon + 4_000, REMINDING, [waitingSince(1, noon + 2_000), ...others.map(finished)]);
+    await poll(noon + 2_000 + 10 * MINUTE, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent).toHaveLength(SENDS_PER_HOUR);
+    const last = `finished session-${others.at(-1)}`;
+    expect(sent).not.toContain(last);
+
+    // The wait's send leaves the hour, which lets one go: the reminder.
+    await poll(noon + 2_000 + HOUR_MS, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent.slice(SENDS_PER_HOUR)).toEqual(["reminder session-1 60m of 10m"]);
+    await poll(noon + 4_000 + HOUR_MS, REMINDING, [
+      waitingSince(1, noon + 2_000),
+      ...others.map(finished),
+    ]);
+    expect(sent.slice(SENDS_PER_HOUR)).toEqual(["reminder session-1 60m of 10m", last]);
+  });
+
   test("with waits not among the events sent, there is no reminder", async () => {
     const { poll, sent } = ruled(["finished"]);
     const noon = new Date(2026, 9, 5, 12, 0).getTime();
@@ -640,6 +786,7 @@ describe("the time rules", () => {
           return "reminder";
         },
         summaryMessage: () => "summary",
+        heldMessage: () => "held",
         send: () => Promise.resolve<SendOutcome>({ sent: true }),
         failure: "it could not be sent",
         now: () => clock.now,
@@ -754,6 +901,7 @@ describe("a test the person asked for", () => {
       overMessage: () => "over",
       reminderMessage: () => "reminder",
       summaryMessage: () => "summary",
+      heldMessage: () => "held",
       send: (words) => {
         order.push(`start ${words}`);
         if (words === "test") return Promise.reject(new Error("s3cret in a message"));

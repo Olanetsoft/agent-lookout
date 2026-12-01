@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import type { ReminderFacts, SummaryFacts, WaitFacts } from "@collector/outbound/outboundChannel";
+import type {
+  HeldFacts,
+  ReminderFacts,
+  SummaryFacts,
+  WaitFacts,
+} from "@collector/outbound/outboundChannel";
 import {
+  heldMessage,
   isWaitKind,
   MAX_PHONE_MESSAGE,
   MAX_PHONE_TITLE,
@@ -198,6 +204,41 @@ describe("overMessage", () => {
       title: "billing-webhooks finished",
       message: "Seen at 14:01 · billing · Terminal · Claude Code",
     });
+  });
+});
+
+/** Sessions the hourly limit held back as they finished, failed or ended. */
+function held(count: number, more = 0, seenAt = BEGUN): HeldFacts {
+  const events = ["finished", "ended", "failed"] as const;
+  return {
+    items: Array.from({ length: count }, (_, index) => ({
+      event: events[index % 3] ?? "finished",
+      session: makeSession({
+        name: `session-${index + 1}`,
+        cwd: `/Users/example/code/session-${index + 1}`,
+        project: `session-${index + 1}`,
+        surface: "terminal",
+        waitingText: "Run: npm publish",
+      }),
+      agent: "Claude Code",
+      seenAt: seenAt + index * 60_000,
+    })),
+    more,
+    now: seenAt + 3_600_000,
+  };
+}
+
+describe("heldMessage", () => {
+  test("is headed as held back by the hourly limit, names the first few and counts the rest, and is not a wait", () => {
+    const message = heldMessage(held(6, 4));
+    expect(message).toEqual({
+      kind: "limit-summary",
+      title: "Held back by the hourly limit",
+      message:
+        "session-1 finished, session-2 ended, session-3 failed, session-4 finished and 6 more",
+    });
+    expect(isWaitKind(message.kind)).toBe(false);
+    expect(heldMessage(held(2)).message).toBe("session-1 finished and session-2 ended");
   });
 });
 

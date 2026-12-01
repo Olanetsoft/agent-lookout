@@ -35,9 +35,12 @@ import { limitLiftsAt, sendsInLastHour, sendTiming, waitBegan } from "./outbound
  * and one for each change after that. A wait is sent once it has lasted the
  * delay, if it is still open. A session that finished, failed or ended is sent
  * at once. `outboundTiming.ts` has the timing, and the hourly limit, which
- * covers everything this channel sends and nothing another sends. Each is
- * tried once. One that could not be sent is not tried again, and `last` says
- * why.
+ * covers everything this channel sends and nothing another sends. When the
+ * limit lets some go, a summary of quiet hours goes first, then the waits and
+ * reminders, and then the finishes, failures and ends. Those the limit held
+ * back go as one, which names the first few and counts the rest, so a wait is
+ * never stuck behind them and they never pile up. Each is tried once. One that
+ * could not be sent is not tried again, and `last` says why.
  *
  * What a waiting session is asking goes only in the message for its wait, and
  * only when the channel's setting says so: it can hold a command, a web address
@@ -118,6 +121,23 @@ export type SummaryFacts = Omit<QuietSummary, "items"> & {
   now: number;
 };
 
+/**
+ * The most finishes, failures and ends held back by the hourly limit that are
+ * kept to be named. The rest are counted. It is more than the limit lets go
+ * in an hour, so those counted always go with those kept.
+ */
+export const MAX_HELD_KEPT = 50;
+
+/** The finishes, failures and ends the hourly limit held back, sent as one. */
+export interface HeldFacts {
+  /** The first held, oldest first, at most `MAX_HELD_KEPT`. */
+  items: Omit<OverFacts, "now">[];
+  /** How many more were held than `items` holds. */
+  more: number;
+  /** When the email, post or push is written. */
+  now: number;
+}
+
 /** A session that finished, failed or ended. */
 export interface OverFacts {
   event: Exclude<NoticeEvent, "needs-you">;
@@ -145,6 +165,8 @@ export interface OutboundChannelOptions<Content> {
   reminderMessage(facts: ReminderFacts): Content;
   /** What is sent when quiet hours end, of what they held. */
   summaryMessage(facts: SummaryFacts): Content;
+  /** What is sent for the finishes, failures and ends the hourly limit held back. */
+  heldMessage(facts: HeldFacts): Content;
   /** Sends one. It should never reject; one that does, or throws, has failed. */
   send(content: Content): Promise<SendOutcome>;
   /** The reason given when `send` throws or rejects. */
@@ -174,17 +196,30 @@ export interface OutboundChannel<Content = unknown> {
 export function createOutboundChannel<Content>(
   options: OutboundChannelOptions<Content>,
 ): OutboundChannel<Content> {
-  const { afterMs, asking, waitMessage, overMessage, reminderMessage, summaryMessage, failure } =
-    options;
+  const {
+    afterMs,
+    asking,
+    waitMessage,
+    overMessage,
+    reminderMessage,
+    summaryMessage,
+    heldMessage,
+    failure,
+  } = options;
   const now = options.now ?? Date.now;
 
   const wanted = new Set(options.events);
   let memory: ChangeMemory = EMPTY_CHANGE_MEMORY;
+  /** The summaries of quiet hours due and not yet sent. Each is written when it goes. */
+  const summaries: ((now: number) => Content)[] = [];
   /**
-   * What is due and not yet sent, oldest first: the sessions that finished,
-   * failed or ended, and a summary of quiet hours. Each is written when it goes.
+   * The sessions that finished, failed or ended and are not yet sent, oldest
+   * first: at most `MAX_HELD_KEPT`, with `overMore` counting the rest.
    */
-  const ready: ((now: number) => Content)[] = [];
+  const over: Omit<OverFacts, "now">[] = [];
+  let overMore = 0;
+  /** Whether the hourly limit has held back what `over` holds. */
+  let overHeld = false;
   /** The waits not yet sent, by session id, with when each began. */
   const open = new Map<string, number>();
   /**
@@ -267,7 +302,7 @@ export function createOutboundChannel<Content>(
               ...item,
               agent: agentName(item.session, snapshot.sources),
             }));
-            ready.push((sentNow) => summaryMessage({ ...summary, items, now: sentNow }));
+            summaries.push((sentNow) => summaryMessage({ ...summary, items, now: sentNow }));
           }
           // A wait still open is sent as any other wait is, below.
           for (const { session, begunAt } of end.open) open.set(session.id, begunAt);
@@ -281,13 +316,17 @@ export function createOutboundChannel<Content>(
               hold.holdOver(event, session, at);
               continue;
             }
-            const facts: Omit<OverFacts, "now"> = {
-              event,
-              session: withoutWaitingText(session),
-              agent: agentName(session, snapshot.sources),
-              seenAt: at,
-            };
-            ready.push((sentNow) => overMessage({ ...facts, now: sentNow }));
+            // Once one is counted, so is each after it, so those kept are the first.
+            if (overMore === 0 && over.length < MAX_HELD_KEPT) {
+              over.push({
+                event,
+                session: withoutWaitingText(session),
+                agent: agentName(session, snapshot.sources),
+                seenAt: at,
+              });
+            } else {
+              overMore += 1;
+            }
             continue;
           }
           const since = session.statusSince;
@@ -298,11 +337,9 @@ export function createOutboundChannel<Content>(
         }
 
         sentAt = sendsInLastHour(sentAt, at);
-        // Due as soon as they are seen. The hourly limit can hold them, and
-        // then they go in turn as it lets each one go, before any wait. One
-        // the limit held when quiet hours began waits for them to end.
-        while (!quiet && ready.length > 0 && limitLiftsAt(sentAt, at) === null) {
-          const write = ready.shift() as (sentNow: number) => Content;
+        // A summary goes first, before the waits still open that it does not name.
+        while (!quiet && summaries.length > 0 && limitLiftsAt(sentAt, at) === null) {
+          const write = summaries.shift() as (sentNow: number) => Content;
           sentAt.push(at);
           send(write(at));
         }
@@ -368,6 +405,24 @@ export function createOutboundChannel<Content>(
             );
           }
         }
+
+        // Due as soon as they are seen, and sent after the waits and reminders,
+        // which they never hold back. Those the hourly limit held back go as
+        // one when it next lets one go, and one held when quiet hours began
+        // waits for them to end.
+        while (!quiet && over.length > 0 && limitLiftsAt(sentAt, at) === null) {
+          sentAt.push(at);
+          if (overHeld && over.length + overMore > 1) {
+            const items = over.splice(0);
+            const more = overMore;
+            overMore = 0;
+            send(heldMessage({ items, more, now: at }));
+          } else {
+            const facts = over.shift() as Omit<OverFacts, "now">;
+            send(overMessage({ ...facts, now: at }));
+          }
+        }
+        overHeld = over.length > 0;
 
         // A wait seen now, and neither open nor held, was sent, or was open at the start.
         for (const session of snapshot.sessions) {

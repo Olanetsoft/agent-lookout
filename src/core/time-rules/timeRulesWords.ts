@@ -86,6 +86,16 @@ export function summaryItemPhrase(item: SummaryItem, title: SummaryName = sessio
   return item.then ? `${waited} then ${overPhrase(item.then.event)}` : waited;
 }
 
+/** "a, b and c", or with `rest` more not shown, "a, b and 3 more". */
+export function namedAndCounted(shown: readonly string[], rest: number): string {
+  if (rest === 0) {
+    return shown.length <= 1
+      ? (shown[0] ?? "")
+      : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+  }
+  return `${shown.join(", ")} and ${rest} more`;
+}
+
 /**
  * The items of a summary on one line, the first few by name and the rest
  * counted: "checkout-flow waited 25 minutes, billing-webhooks finished and 3
@@ -97,13 +107,7 @@ export function summaryLine(
   title: SummaryName = sessionTitle,
 ): string {
   const shown = items.slice(0, named).map((item) => summaryItemPhrase(item, title));
-  const rest = items.length - shown.length;
-  if (rest === 0) {
-    return shown.length <= 1
-      ? (shown[0] ?? "")
-      : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-  }
-  return `${shown.join(", ")} and ${rest} more`;
+  return namedAndCounted(shown, items.length - shown.length);
 }
 
 /**

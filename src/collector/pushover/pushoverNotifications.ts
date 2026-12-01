@@ -2,6 +2,7 @@ import type { PushoverStatusResponse } from "../../core/api.ts";
 import type { SessionsSnapshot } from "../../core/sessions/session.ts";
 import { createOutboundChannel, type TestResult } from "../outbound/outboundChannel.ts";
 import {
+  heldMessage,
   overMessage,
   reminderMessage,
   summaryMessage,
@@ -67,6 +68,7 @@ export function createPushoverNotifications(
     overMessage,
     reminderMessage,
     summaryMessage,
+    heldMessage,
     send: (message) => sender.send(message),
     failure: "the push could not be sent",
     now: options.now,

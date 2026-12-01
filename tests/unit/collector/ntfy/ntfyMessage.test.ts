@@ -30,6 +30,7 @@ describe("ntfyBody", () => {
     ["failed", 3, ["x"]],
     ["ended", 3, ["stop_sign"]],
     ["quiet-summary", 3, undefined],
+    ["limit-summary", 3, undefined],
   ])("a push of %s has priority %i and its tag", (kind, priority, tags) => {
     const body = ntfyBody("t", message(kind));
     expect(body.priority).toBe(priority);

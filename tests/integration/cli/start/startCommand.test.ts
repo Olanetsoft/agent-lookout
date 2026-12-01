@@ -89,6 +89,10 @@ async function start({ port = 0, open = false, env, opens = true }: Run = {}) {
     },
     process: {
       once: (signal, listener) => listeners.set(signal, listener),
+      on: (signal, listener) => listeners.set(signal, listener),
+      stdout: { fd: 1, isTTY: true },
+      stderr: { fd: 2, isTTY: true },
+      platform: process.platform,
       exit: (code) => exits.push(code),
     },
     opener: async (address) => {

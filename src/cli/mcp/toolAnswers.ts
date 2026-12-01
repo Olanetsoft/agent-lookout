@@ -30,15 +30,22 @@ import {
   type WaitingReason,
 } from "../../core/sessions/session.ts";
 import { sortSessions } from "../../core/sessions/sorting.ts";
+import {
+  nothingNeedsYou,
+  unseenMachines,
+  unseenSentence,
+} from "../../core/remotes/unseenMachines.ts";
 import { sessionTitle } from "../../core/notices/waiting.ts";
 import { REORDERING_MARKS } from "../../core/text.ts";
 import { needsYou } from "../../core/waits/answeredWaits.ts";
 import {
   machineOf,
   statusReport,
+  stillToCome,
   terminalText,
   type ReportedSession,
   type ReportedSnapshot,
+  type StatusReport,
 } from "../statusReport.ts";
 
 /**
@@ -339,36 +346,49 @@ function inWords(names: readonly string[]): string {
 /**
  * The one sentence that sums the waits up. Names are in quotation marks, so
  * they read as names. A count made while a source could not be read says so,
- * naming `unread`, so a count of nothing is not read as nothing waiting.
+ * naming `unread`, so a count of nothing is not read as nothing waiting. So
+ * does one made while another machine is not connected, or still connecting,
+ * in the dashboard's words, and with nothing waiting it says so of the
+ * computers that are read. Before anything is counted, it says what the
+ * count still waits for, as `agent-lookout status` does.
  */
 export function waitSummary(
   waiting: readonly WaitingSession[],
-  counted: boolean,
-  searching: boolean,
+  report: Pick<StatusReport, "counted" | "searching" | "searchingHere" | "machines">,
   unread: readonly string[],
 ): string {
-  if (!counted) {
-    return searching
-      ? "Agent Lookout is still looking for agents on this computer, so it is not known yet whether any session needs you."
-      : "No agent tool could be read, so it is not known whether any session needs you.";
+  const { machines } = report;
+  if (!report.counted) {
+    const toCome = stillToCome(report);
+    return toCome === null
+      ? "No agent tool could be read, so it is not known whether any session needs you."
+      : `${toCome}, so it is not known yet whether any session needs you.`;
   }
   const each = waiting.map(
     (session) =>
       `${JSON.stringify(session.name)}${session.machine === null ? "" : ` on ${session.machine}`} (${session.reason}, ${session.waited ?? "wait not known"})`,
   );
-  const sum =
+  const said = [
     waiting.length === 0
-      ? "Nothing needs you."
-      : `${plural(waiting.length, "session needs", "sessions need")} you: ${each.join(", ")}.`;
-  if (unread.length === 0) return sum;
-  return `${sum} ${inWords(unread)} could not be read, so ${unread.length === 1 ? "its" : "their"} sessions are not counted.`;
+      ? `${nothingNeedsYou(machines)}.`
+      : `${plural(waiting.length, "session needs", "sessions need")} you: ${each.join(", ")}.`,
+  ];
+  if (unread.length > 0) {
+    said.push(
+      `${inWords(unread)} could not be read, so ${unread.length === 1 ? "its" : "their"} sessions are not counted.`,
+    );
+  }
+  said.push(unseenSentence(unseenMachines(machines)) ?? "");
+  return said.filter(Boolean).join(" ");
 }
 
 /** The sessions that need the person, longest wait first, and a sentence that sums them up. */
 export function sessionsNeedingYou(snapshot: ToolSnapshot, now: number): WaitList {
   const report = statusReport(snapshot, now);
+  // Another machine in error is named with the machines that are not read, not here too.
+  const machines = new Set(report.machines.map((machine) => machine.id));
   const unread = snapshot.sources
-    .filter((source) => stateOf(source) === "error")
+    .filter((source) => stateOf(source) === "error" && !machines.has(source.id))
     .flatMap((source) => clean(source.label) ?? clean(source.id) ?? []);
   const sessions = listSessions(snapshot, now, "needs-you").sessions.map(
     (session): WaitingSession => {
@@ -394,7 +414,7 @@ export function sessionsNeedingYou(snapshot: ToolSnapshot, now: number): WaitLis
   return {
     readAt: new Date(now).toISOString(),
     counted: report.counted,
-    summary: waitSummary(sessions, report.counted, report.searching, unread),
+    summary: waitSummary(sessions, report, unread),
     sessions,
     note: DATA_NOTE,
   };

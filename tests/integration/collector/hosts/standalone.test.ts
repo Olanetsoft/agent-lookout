@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -20,15 +22,33 @@ import {
 
 type Signal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
-/** A stand-in for the process the host runs in: it records the signals it is given and every exit. */
-function standInProcess() {
+/** Where the stand-in process prints, and the system it says it runs on. */
+interface StandIn {
+  /** The file descriptor its output goes to. A terminal's when left out. */
+  printsTo?: number;
+  /** This one's when left out. */
+  platform?: NodeJS.Platform;
+}
+
+/**
+ * A stand-in for the process the host runs in: it records the signals it is
+ * given and every exit.
+ */
+function standInProcess({ printsTo, platform = process.platform }: StandIn = {}) {
   const listeners = new Map<Signal, () => void>();
   const exits: number[] = [];
+  const output = printsTo === undefined ? { fd: 1, isTTY: true } : { fd: printsTo, isTTY: false };
   return {
     host: {
       once(signal: Signal, listener: () => void) {
         listeners.set(signal, listener);
       },
+      on(signal: Signal, listener: () => void) {
+        listeners.set(signal, listener);
+      },
+      stdout: output,
+      stderr: output,
+      platform,
       exit(code: number) {
         exits.push(code);
       },
@@ -38,7 +58,8 @@ function standInProcess() {
     /** Sends a signal, as Ctrl+C or `kill` would, if the host listens for it. */
     send(signal: Signal) {
       const listener = listeners.get(signal);
-      listeners.delete(signal);
+      // The host listens for SIGHUP each time, and for the others once.
+      if (signal !== "SIGHUP") listeners.delete(signal);
       listener?.();
     },
   };
@@ -181,8 +202,8 @@ async function isolatedEnv(overrides: Record<string, string> = {}) {
 }
 
 /** Starts the host and makes sure it is stopped when the test finishes, however it ends. */
-async function start(distDir: string, env: Record<string, string>) {
-  const proc = standInProcess();
+async function start(distDir: string, env: Record<string, string>, standIn?: StandIn) {
+  const proc = standInProcess(standIn);
   const out = printer();
   const address = await runStandalone({ distDir, env, print: out.print, process: proc.host });
   onTestFinished(async () => {
@@ -568,6 +589,76 @@ describe("the standalone host", () => {
     await vi.waitFor(() => expect(host.exits).toEqual([0]));
     await expect(request(port, "/api/health")).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
   });
+
+  /** Opens a file to print to for as long as the test runs. */
+  const printingTo = (file: string, flags: string) => {
+    const fd = openSync(file, flags);
+    onTestFinished(() => closeSync(fd));
+    return fd;
+  };
+
+  const keptOutputs: [string, () => Promise<string>][] = [
+    ["a file", async () => path.join(await tempDir(), "agent-lookout.log")],
+  ];
+  // Windows has no /dev/null.
+  if (process.platform !== "win32") keptOutputs.push(["/dev/null", async () => "/dev/null"]);
+
+  test.each(keptOutputs)(
+    "away from Windows, with its output going to %s, a terminal closing leaves it running, and SIGTERM still stops it",
+    async (_, file) => {
+      const { env } = await isolatedEnv();
+      const host = await start(await distFolder(true), env, {
+        printsTo: printingTo(await file(), "w"),
+        // As on macOS, whatever system the test runs on.
+        platform: "darwin",
+      });
+      const { port } = host.address as AddressInfo;
+
+      host.send("SIGHUP");
+      host.send("SIGHUP");
+
+      expect(host.exits).toEqual([]);
+      expect((await request(port, "/api/health")).status).toBe(200);
+      host.send("SIGTERM");
+      await vi.waitFor(() => expect(host.exits).toEqual([0]));
+    },
+  );
+
+  // Windows sends SIGHUP as the console window closes, and ends the process
+  // about 10 seconds later whatever it does.
+  test("on Windows, with its output going to a file, its console window closing stops it", async () => {
+    const { env } = await isolatedEnv();
+    const log = path.join(await tempDir(), "agent-lookout.log");
+    const host = await start(await distFolder(true), env, {
+      printsTo: printingTo(log, "w"),
+      platform: "win32",
+    });
+    const { port } = host.address as AddressInfo;
+
+    host.send("SIGHUP");
+    host.send("SIGHUP");
+
+    await vi.waitFor(() => expect(host.exits).toEqual([0]));
+    await expect(request(port, "/api/health")).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
+  });
+
+  // As `agent-lookout | tee agent-lookout.log` prints. mkfifo is POSIX's.
+  test.skipIf(process.platform === "win32")(
+    "with its output going to a pipe, its terminal closing stops it",
+    async () => {
+      const fifo = path.join(await tempDir(), "output");
+      execFileSync("mkfifo", [fifo]);
+      const { env } = await isolatedEnv();
+      // Read and written, so it opens without waiting for a reader.
+      const host = await start(await distFolder(true), env, { printsTo: printingTo(fifo, "r+") });
+      const { port } = host.address as AddressInfo;
+
+      host.send("SIGHUP");
+
+      await vi.waitFor(() => expect(host.exits).toEqual([0]));
+      await expect(request(port, "/api/health")).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
+    },
+  );
 
   test("a port that is already taken is reported in plain words", async () => {
     const dist = await distFolder(true);

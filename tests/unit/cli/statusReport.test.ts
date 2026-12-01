@@ -145,6 +145,118 @@ describe("the counts", () => {
   });
 });
 
+describe("another machine that is not read", () => {
+  const machine = (
+    name: string,
+    state: SourceHealth["state"],
+  ): Pick<SourceHealth, "id" | "label" | "state"> => ({ id: `remote:${name}`, label: name, state });
+  const working = makeSession({ id: "a", status: "working" });
+
+  test("is named, and nothing needing you is said of the computers that are read", () => {
+    const away = report([working], [...SOURCES, machine("devbox", "unavailable")]);
+    expect(statusText(away)).toBe(
+      "Nothing on this computer needs you · 1 working · 0 idle · devbox not connected\n",
+    );
+    // The count, and with it the exit code, stays what was counted.
+    expect(statusCount(away)).toBe("0\n");
+    expect(JSON.parse(statusJson(away))).toMatchObject({
+      needsYou: 0,
+      notConnected: ["devbox"],
+      connecting: [],
+    });
+
+    const some = report(
+      [working],
+      [...SOURCES, machine("lab", "ok"), machine("gpu", "searching"), machine("devbox", "error")],
+    );
+    expect(countsLine(some)).toBe(
+      "Nothing on this computer or lab needs you · 1 working · 0 idle · devbox not connected · gpu still connecting",
+    );
+    expect(JSON.parse(statusJson(some))).toMatchObject({
+      notConnected: ["devbox"],
+      connecting: ["gpu"],
+    });
+  });
+
+  test("is named beside a count too", () => {
+    const text = statusText(
+      report([waiting("checkout-flow")], [...SOURCES, machine("devbox", "unavailable")]),
+    );
+    expect(text.split("\n")[0]).toBe("1 needs you · 0 working · 0 idle · devbox not connected");
+  });
+
+  test("with every machine read, nothing needs you is said as before", () => {
+    const read = report([working], [...SOURCES, machine("lab", "ok")]);
+    expect(statusText(read)).toBe("Nothing needs you · 1 working · 0 idle\n");
+    expect(JSON.parse(statusJson(read))).toMatchObject({ notConnected: [], connecting: [] });
+  });
+
+  test("a source that names no machine is not printed, and a state not known is not connected", () => {
+    const odd = report(
+      [working],
+      [
+        ...SOURCES,
+        { id: "remote:", label: "Other machines", state: "not-set-up" },
+        machine("dev\u001b[2Jbox", "unavailable"),
+        { id: "remote:lab", label: "lab\u001b[2J", state: "rebooting" as SourceHealth["state"] },
+      ],
+    );
+    expect(statusText(odd)).toBe(
+      "Nothing on this computer needs you · 1 working · 0 idle · lab not connected\n",
+    );
+  });
+
+  test("before anything is counted, one still connecting is named as the hero names it", () => {
+    const missing = { id: "claude-code", label: "Claude Code", state: "unavailable" } as const;
+    const connecting = report([], [missing, machine("gpu", "searching")]);
+    expect(connecting.counted).toBe(false);
+    expect(statusText(connecting)).toBe("Agent Lookout is still connecting to gpu over SSH\n");
+    expect(statusCount(connecting)).toBe("–\n");
+    expect(JSON.parse(statusJson(connecting))).toMatchObject({
+      counted: false,
+      notConnected: [],
+      connecting: ["gpu"],
+    });
+
+    expect(
+      countsLine(
+        report(
+          [],
+          [
+            missing,
+            machine("gpu", "searching"),
+            machine("lab", "searching"),
+            machine("devbox", "unavailable"),
+          ],
+        ),
+      ),
+    ).toBe("Agent Lookout is still connecting to gpu and lab over SSH");
+
+    // While an agent on this computer is still looked for, that is what is said.
+    const lookingHere = { ...missing, state: "searching" } as const;
+    expect(countsLine(report([], [lookingHere, machine("gpu", "searching")]))).toBe(
+      "Agent Lookout is still looking for agents on this computer",
+    );
+  });
+
+  test("before anything is counted, one switched off is listed in the JSON, not in the text", () => {
+    const off = report(
+      [],
+      [
+        { id: "claude-code", label: "Claude Code", state: "unavailable" },
+        machine("devbox", "unavailable"),
+      ],
+    );
+    expect(off.counted).toBe(false);
+    expect(statusText(off)).toBe("No agent tool could be read, so nothing could be counted\n");
+    expect(JSON.parse(statusJson(off))).toMatchObject({
+      counted: false,
+      notConnected: ["devbox"],
+      connecting: [],
+    });
+  });
+});
+
 describe("the waiting sessions", () => {
   test("print as the issue shows them: the counts, then name, reason and wait in columns", () => {
     const text = statusText(
@@ -409,6 +521,8 @@ describe("--json", () => {
       working: 1,
       idle: 0,
       stale: 0,
+      notConnected: [],
+      connecting: [],
       waiting: [
         {
           id: "claude-code:1",

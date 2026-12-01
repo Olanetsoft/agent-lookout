@@ -37,6 +37,7 @@ import {
   type SourceHealth,
 } from "../../core/sessions/session.ts";
 import { sortSessions } from "../../core/sessions/sorting.ts";
+import { nothingNeedsYou, unseenMachines, unseenNote } from "../../core/remotes/unseenMachines.ts";
 import { MAX_NOTICE_TEXT_LENGTH, oneLine } from "../../core/text.ts";
 import { needsYou } from "../../core/waits/answeredWaits.ts";
 import { DECISION_LABEL, menuOffer, menuText, type MenuOffer } from "../answers/answerOffer.ts";
@@ -134,7 +135,13 @@ function needYou(count: number): string {
   return count === 1 ? "1 session needs you" : `${count} sessions need you`;
 }
 
-/** The menu's first line, which says where things stand. */
+/**
+ * The menu's first line, which says where things stand. While another
+ * computer is not read, its sessions are not known, so it names that computer
+ * by `unseenNote`, as `agent-lookout status` does, and with nothing waiting it
+ * says so of the computers that are read, as the hero does: "Nothing on this
+ * computer needs you · devbox not connected".
+ */
 export function menuBarHeadline(snapshot: MenuBarSnapshot | null): string {
   if (snapshot === null) return "Looking for agents…";
   if (!counted(snapshot)) {
@@ -143,7 +150,9 @@ export function menuBarHeadline(snapshot: MenuBarSnapshot | null): string {
       : "No agent tool could be read";
   }
   const count = waitingSessions(snapshot.sessions).length;
-  return count === 0 ? "Nothing needs you" : needYou(count);
+  const said = count === 0 ? nothingNeedsYou(snapshot.sources) : needYou(count);
+  const unseen = unseenNote(unseenMachines(snapshot.sources));
+  return unseen === null ? said : `${said} · ${unseen}`;
 }
 
 /** What the icon says when the pointer rests on it. */

@@ -909,7 +909,7 @@ It has three commands:
 
 `status` and `mcp` only read the Agent Lookout that is already running. If none is running, they say so and how to start it.
 
-**Exit codes of `status`.** 0: nothing needs you. 1: a session needs you. 2: not known. Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you". Until any agent has been read, nothing was counted, and the code is 2.
+**Exit codes of `status`.** 0: nothing needs you on the computers that were read. 1: a session needs you. 2: not known. Until any agent has been read, on this computer or on another machine, nothing was counted, and the code is 2. Once one has been, a machine that is switched off is no fault and does not make 2: the text names it after the counts and `--json` lists it in `notConnected`, and with nothing waiting the text begins `Nothing on this computer needs you`, in the hero's words (`src/core/remotes/unseenMachines.ts`). Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you".
 
 **Safe printing.** Session names are written by other programs. `terminalText` in `statusReport.ts` takes out escape sequences and control characters, so a name cannot move the cursor or set a window title. tmux reads `#` as formatting, so when `runByTmux` in `agentLookout.ts` sees tmux running the command, each `#` is doubled.
 
@@ -921,11 +921,11 @@ It has three commands:
 
 **Where it is.** `serveMcp` in `src/cli/mcp/mcpServer.ts` builds the server with `@modelcontextprotocol/sdk` and `zod` and registers three tools. `src/cli/mcp/toolAnswers.ts` is pure: from one snapshot and the clock, `listSessions`, `sessionsNeedingYou` and `sourceList` build each answer.
 
-| Tool                   | Answers                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_sessions`        | Every session, or those with the `status` given: id, name, agent, machine, status, reason, folder, branch, pull request, app, since, and how long it has been quiet |
-| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` in one sentence                                                                |
-| `sources`              | Each source's state in words, and its row of [what each agent can report](GUIDE.md#what-each-agent-can-report)                                                      |
+| Tool                   | Answers                                                                                                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_sessions`        | Every session, or those with the `status` given: id, name, agent, machine, status, reason, folder, branch, pull request, app, since, and how long it has been quiet                                                                                                               |
+| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` that counts them, then names in a sentence of its own another computer that is not read, as in `Nothing on this computer needs you. devbox is not connected, so its sessions are not known.` |
+| `sources`              | Each source's state in words, and its row of [what each agent can report](GUIDE.md#what-each-agent-can-report)                                                                                                                                                                    |
 
 Each tool is marked read-only (`READ_ONLY`). None can jump to, stop or answer a session.
 
@@ -1478,7 +1478,7 @@ Each channel also reads its own `_EVENTS`, `_AFTER` (in seconds, 60 by default) 
 - `outboundChannel.ts` holds `createOutboundChannel`. A channel supplies only what a message says and how it is sent. When to send and what to include are decided here, once, so the four channels cannot drift apart. It came with the webhook (ce14907), so email and the webhook could share one set of rules.
   - A wait is sent once it has lasted the delay, if it is still open. A wait you answer inside a minute is not worth an email.
   - A session that finished, failed or ended is sent at once.
-  - Each channel sends at most 20 an hour (`SENDS_PER_HOUR` in `src/core/api.ts`). The timing is in `outboundTiming.ts`.
+  - Each channel sends at most 20 an hour (`SENDS_PER_HOUR` in `src/core/api.ts`). The timing is in `outboundTiming.ts`. When the limit lets some go, waits go before finishes, and the finishes it held back go as one message that names a few and counts the rest (#512), so a busy hour of finishes never hides a wait.
   - Each message is tried once and never again. `last()` says how it went, and the channel's card shows that.
   - Messages go out after the poll, one at a time. `handle` never throws, so a dead mail server cannot stop a poll.
 - `outboundSettings.ts` has the readers all four channels share. A setting that cannot be read turns its channel off, with one line that names the setting and never its value.

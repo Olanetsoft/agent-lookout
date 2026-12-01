@@ -135,6 +135,44 @@ describe("the menu's first line", () => {
       "No agent tool could be read",
     );
   });
+
+  test("names another computer that is not read, in the dashboard's words", () => {
+    const withMachines = (
+      sessions: Session[],
+      machines: [string, SourceState][],
+    ): MenuBarSnapshot => {
+      const here = snapshot(sessions);
+      return {
+        ...here,
+        sources: [
+          ...here.sources,
+          ...machines.map(([name, state]) => ({
+            id: `remote:${name}` as const,
+            label: name,
+            state,
+          })),
+        ],
+      };
+    };
+    expect(menuBarHeadline(withMachines([], [["devbox", "unavailable"]]))).toBe(
+      "Nothing on this computer needs you · devbox not connected",
+    );
+    expect(
+      menuBarHeadline(
+        withMachines(
+          [],
+          [
+            ["lab", "ok"],
+            ["gpu", "searching"],
+          ],
+        ),
+      ),
+    ).toBe("Nothing on this computer or lab needs you · gpu still connecting");
+    expect(menuBarHeadline(withMachines([waiting("a", MINUTE)], [["devbox", "error"]]))).toBe(
+      "1 session needs you · devbox not connected",
+    );
+    expect(menuBarHeadline(withMachines([], [["lab", "ok"]]))).toBe("Nothing needs you");
+  });
 });
 
 describe("the menu", () => {

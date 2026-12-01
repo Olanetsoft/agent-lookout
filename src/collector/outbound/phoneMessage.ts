@@ -8,15 +8,23 @@ import {
   summaryLine,
   WHILE_QUIET,
 } from "../../core/time-rules/timeRulesWords.ts";
-import type { OverFacts, ReminderFacts, SummaryFacts, WaitFacts } from "./outboundChannel.ts";
+import { HELD_BACK, heldLine } from "./heldWords.ts";
+import type {
+  HeldFacts,
+  OverFacts,
+  ReminderFacts,
+  SummaryFacts,
+  WaitFacts,
+} from "./outboundChannel.ts";
 
 /**
  * What one push to a phone says, through ntfy or Pushover alike: a title and a
  * few lines under it, plain text, as the phone shows a notification. The
  * title names the session and what happened, in the words the dashboard uses:
  * "checkout-flow is waiting for permission", "checkout-flow has waited 10
- * minutes for permission" or "billing-webhooks finished", and for the summary
- * of quiet hours, "While quiet". The lines say how long it has waited, or
+ * minutes for permission" or "billing-webhooks finished", for the summary
+ * of quiet hours, "While quiet", and for the finishes the hourly limit held
+ * back, "Held back by the hourly limit". The lines say how long it has waited, or
  * since when, or when it was seen, then the project folder's name, the app
  * and the agent, leaving out any that is not known.
  *
@@ -44,9 +52,10 @@ export interface PhoneMessage {
  * reminder               a reminder of a long wait, or a repeat of one
  * finished/failed/ended  a session that is over
  * quiet-summary          what quiet hours held
+ * limit-summary          the sessions that finished, failed or ended while the hourly limit held them back
  * test                   the push Send a test sends, which says nothing of any session
  */
-export type PhoneKind = NoticeEvent | "reminder" | "quiet-summary" | "test";
+export type PhoneKind = NoticeEvent | "reminder" | "quiet-summary" | "limit-summary" | "test";
 
 /** The most a title holds: Pushover's limit, and well inside ntfy's. */
 export const MAX_PHONE_TITLE = 250;
@@ -135,6 +144,14 @@ export function reminderMessage(facts: ReminderFacts): PhoneMessage {
  */
 export function summaryMessage(facts: SummaryFacts): PhoneMessage {
   return phoneMessage("quiet-summary", WHILE_QUIET, [summaryLine(facts.items)]);
+}
+
+/**
+ * The push for the sessions the hourly limit held back: "Held back by the
+ * hourly limit", over "billing-webhooks finished and search-indexing ended".
+ */
+export function heldMessage(facts: HeldFacts): PhoneMessage {
+  return phoneMessage("limit-summary", HELD_BACK, [heldLine(facts)]);
 }
 
 /** The push for a session that finished, failed or ended: "billing-webhooks finished". */

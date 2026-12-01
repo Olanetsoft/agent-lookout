@@ -1,7 +1,7 @@
 import type { EmailStatusResponse } from "../../core/api.ts";
 import type { SessionsSnapshot } from "../../core/sessions/session.ts";
 import { createOutboundChannel } from "../outbound/outboundChannel.ts";
-import { overEmail, reminderEmail, summaryEmail, waitEmail } from "./emailMessage.ts";
+import { heldEmail, overEmail, reminderEmail, summaryEmail, waitEmail } from "./emailMessage.ts";
 import { maskAddress, type EmailSettings } from "./emailSettings.ts";
 import type { EmailSender } from "./smtpSender.ts";
 
@@ -59,6 +59,7 @@ export function createEmailNotifications(options: EmailNotificationsOptions): Em
     overMessage: overEmail,
     reminderMessage: reminderEmail,
     summaryMessage: summaryEmail,
+    heldMessage: heldEmail,
     send: (content) => sender.send(content),
     failure: "the email could not be sent",
     now: options.now,

@@ -190,7 +190,7 @@ It can't send a session a message, and cloud sessions, browser chats and the Ant
 To set Agent Lookout up for someone:
 
 - Run `npx --yes agent-lookout` in the background. It is ready when `curl -s http://127.0.0.1:4777/api/health` prints `{"ok":true`.
-- `npx agent-lookout status --json` prints the counts and the sessions that need you, and exits with 0 when nothing needs you, 1 when a session does, and 2 when Agent Lookout is not running or not ready.
+- `npx agent-lookout status --json` prints the counts and the sessions that need you, and exits with 0 when nothing needs you on the computers it reads, 1 when a session does, and 2 when Agent Lookout is not running or not ready.
 - `GET /api/sessions` lists every session. All routes answer on this computer only, and [docs/API.md](docs/API.md) lists them.
 - Do not use `sudo`, and do not set up email, a webhook, phone pushes, pull requests or other machines unless asked.
 

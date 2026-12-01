@@ -141,6 +141,23 @@ describe("the exit code", () => {
     expect((await command(["status", "--json"], answers)).code).toBe(1);
   });
 
+  test("stays 0 and 1 while another machine is not connected, which the text names", async () => {
+    const away: ReportedSnapshot = {
+      ...quiet,
+      sources: [...quiet.sources, { id: "remote:devbox", label: "devbox", state: "unavailable" }],
+    };
+    const answers = { "http://127.0.0.1:4777": { kind: "answered", snapshot: away } as const };
+    expect(await command(["status"], answers)).toMatchObject({
+      code: 0,
+      stdout: "Nothing on this computer needs you · 1 working · 0 idle · devbox not connected\n",
+    });
+    expect(await command(["status", "--count"], answers)).toMatchObject({ code: 0, stdout: "0\n" });
+
+    const waiting = { ...away, sessions: [makeSession({ status: "needs-you" })] };
+    const one = { "http://127.0.0.1:4777": { kind: "answered", snapshot: waiting } as const };
+    expect(await command(["status", "--count"], one)).toMatchObject({ code: 1, stdout: "1\n" });
+  });
+
   test("is 2 before any agent has been read, in every way of printing, since nothing was counted", async () => {
     const looking: ReportedSnapshot = {
       sources: [{ id: "claude-code", label: "Claude Code", state: "searching" }],
@@ -157,6 +174,36 @@ describe("the exit code", () => {
     const json = await command(["status", "--json"], answers);
     expect(json.code).toBe(2);
     expect(JSON.parse(json.stdout)).toMatchObject({ counted: false });
+  });
+
+  test("is 2 while only another machine is named and it is not read yet", async () => {
+    const missing = { id: "claude-code", label: "Claude Code", state: "unavailable" } as const;
+    const at = (snapshot: ReportedSnapshot) => ({
+      "http://127.0.0.1:4777": { kind: "answered", snapshot } as const,
+    });
+
+    const connecting = at({
+      sources: [missing, { id: "remote:gpu", label: "gpu", state: "searching" }],
+      sessions: [],
+    });
+    expect(await command(["status"], connecting)).toMatchObject({
+      code: 2,
+      stdout: "Agent Lookout is still connecting to gpu over SSH\n",
+    });
+
+    // Switched off, it is no fault, but nothing at all was counted.
+    const off = at({
+      sources: [missing, { id: "remote:devbox", label: "devbox", state: "unavailable" }],
+      sessions: [],
+    });
+    expect(await command(["status"], off)).toMatchObject({
+      code: 2,
+      stdout: "No agent tool could be read, so nothing could be counted\n",
+    });
+    expect(JSON.parse((await command(["status", "--json"], off)).stdout)).toMatchObject({
+      counted: false,
+      notConnected: ["devbox"],
+    });
   });
 
   test("is 0 for --version, which prints the version from package.json and asks nothing", async () => {
