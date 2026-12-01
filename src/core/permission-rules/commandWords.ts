@@ -353,15 +353,22 @@ export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string
 };
 
 /**
- * The npm options that only npm itself reads, so they count until the word of
- * two dashes or more that ends its options, after which `npm test --
- * --browser=firefox` hands the option to the test runner: `--browser`, which
- * `npm docs`, `bugs`, `repo`, `fund`, `help` and a login on the web hand to
- * the shell as the program to open an address with. npm 8 to 11 read any text
- * given to it as true, the system's own opener, and so does an npm that a
- * script runs again.
+ * npm's `--browser`, which npm's documentation calls the program that `npm
+ * docs`, `bugs`, `repo`, `fund`, `help` and a login on the web open an address
+ * with. npm 8 to 11 open the address with the system's own opener whatever
+ * text the option is given, on the command line or in a variable, so it counts
+ * only as a guard, and only when given text other than `true` or `false`
+ * (`NPM_BROWSER_SWITCH`): after `=`, or as the next word when that is not an
+ * option, with or without `no-`. So `npm docs --no-browser` and
+ * `--browser=false`, which print the address instead, are answered. Only npm
+ * reads it, so it counts until the word of two dashes or more that ends npm's
+ * options, after which `npm test -- --browser=firefox` hands it to the test
+ * runner.
  */
-const NPM_OPTIONS_OF_ITS_OWN: readonly string[] = ["browser"];
+const NPM_BROWSER = "browser";
+
+/** The values of npm's `--browser` that name no program: the system's opener, and none. */
+const NPM_BROWSER_SWITCH: readonly string[] = ["true", "false"];
 
 /** The word that ends npm's options: two dashes or more, and nothing else. */
 const NPM_END = /^-{2,}$/;
@@ -538,12 +545,26 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
 }
 
 /**
+ * Whether npm's `--browser`, the word at `index`, whose text after any `=` is
+ * `value`, is given a program (`NPM_BROWSER`).
+ */
+function npmBrowserIsGiven(
+  words: readonly string[],
+  index: number,
+  value: readonly string[],
+): boolean {
+  const given = value.length > 0 ? value.join("=") : words[index + 1];
+  if (given === undefined || (value.length === 0 && given.startsWith("-"))) return false;
+  return !NPM_BROWSER_SWITCH.includes(given);
+}
+
+/**
  * Whether a command's words hold an option through which its program runs
  * another, whole or shortened as the program takes it, for npm as it hands
  * the name on (`npmName`), after any `no-` too (`NPM_NO`) but for the options
- * `no-` turns off (`NPM_OFF_AFTER_NO`), and, for one only npm reads, before
- * the `--` that ends its options (`NPM_OPTIONS_OF_ITS_OWN`), but never that
- * `--`, whose name is empty; for git send-email, as Perl reads its options
+ * `no-` turns off (`NPM_OFF_AFTER_NO`), and its `--browser` when it is given a
+ * program before the `--` that ends npm's options (`NPM_BROWSER`), but never
+ * that `--`, whose name is empty; for git send-email, as Perl reads its options
  * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
  * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
  * capitals, and in a program named for it, such as `git-clone`, which
@@ -555,10 +576,7 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   const named = programOf(first);
   const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
-  let options = [
-    ...(OPTIONS_THAT_RUN_A_PROGRAM[program] ?? []),
-    ...(program === "npm" ? NPM_OPTIONS_OF_ITS_OWN : []),
-  ];
+  let options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
   const shortened = TAKES_A_SHORTENED_OPTION[program];
   // What the git subcommands named so far bring: their letters, their long options and send-email's.
   let letters = "";
@@ -572,29 +590,31 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
     sendEmail ||= subcommand === SEND_EMAIL;
   };
   reach(named.replace(/^git-/, ""));
+  // Whether npm's options have ended, at a word such as `--`.
+  let ended = false;
   return rest.some((word, index) => {
     reach(word);
-    if (program === "npm" && NPM_END.test(word)) {
-      options = options.filter((option) => !NPM_OPTIONS_OF_ITS_OWN.includes(option));
-    }
+    ended ||= program === "npm" && NPM_END.test(word);
     if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
     if (sendEmail && sendEmailRunsAt(rest, index)) return true;
     if (!word.startsWith("-")) return false;
     const bare = word.replace(/^-+/, "");
     const dashes = word.length - bare.length;
     if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
-    const [written = ""] = bare.split("=");
+    const [written = "", ...value] = bare.split("=");
     const plain = program === "npm" ? npmName(written) : written;
     const name = program === "npm" ? plain.replace(NPM_NO, "") : plain;
+    const isFor = (option: string) =>
+      option === name ||
+      (shortened !== undefined &&
+        dashes >= shortened.dashes &&
+        name.length >= shortened.letters &&
+        option.startsWith(name));
     const found =
       name === plain ? options : options.filter((option) => !NPM_OFF_AFTER_NO.includes(option));
-    return found.some(
-      (option) =>
-        option === name ||
-        (shortened !== undefined &&
-          dashes >= shortened.dashes &&
-          name.length >= shortened.letters &&
-          option.startsWith(name)),
+    if (found.some(isFor)) return true;
+    return (
+      program === "npm" && !ended && isFor(NPM_BROWSER) && npmBrowserIsGiven(rest, index, value)
     );
   });
 }

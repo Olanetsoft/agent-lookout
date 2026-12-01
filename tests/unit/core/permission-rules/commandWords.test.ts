@@ -1058,6 +1058,7 @@ describe("npm's editor and browser", () => {
     ["npm edit lodash --EDITOR ./x.sh"],
     ["npm config edit --EDITOR=./x.sh"],
     ["npm test -- --EDITOR=./x.sh"],
+    // npm 8 to 11 open the address with the system's own opener whatever --browser names, but it counts given a name.
     ["npm docs --browser=./x.sh"],
     ["npm docs lodash --browser ./x.sh"],
     ["npm docs --br=./x.sh"],
@@ -1089,6 +1090,17 @@ describe("npm's editor and browser", () => {
     ["npm run amend -- --no-edit"],
     ["npm test -- --no-edit"],
     ["npm test --no-call=./x.sh"],
+    // --no-browser, --browser=false and --browser=true print the address or open the system's own opener.
+    ["npm docs lodash --no-browser"],
+    ["npm docs lodash --browser=false"],
+    ["npm docs lodash --browser false"],
+    ["npm docs lodash --browser=true"],
+    ["npm docs --browser"],
+    ["npm repo lodash --no-browser"],
+    ["npm bugs lodash --no-browser"],
+    ["npm fund --no-browser --json"],
+    ["npm help install --no-browser"],
+    ["npm install --browser"],
     // After the -- that ends npm's options, the test runner's own.
     ["npm test -- --browser=firefox"],
     ["npm run e2e -- --browser=chromium"],

@@ -527,6 +527,9 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["npm run:*", "npm run amend -- --no-edit"],
       ["npm test:*", "npm test -- --no-edit"],
       ["npm edit:*", "npm edit lodash --no-editor"],
+      ["npm docs:*", "npm docs lodash --no-browser"],
+      ["npm docs:*", "npm docs lodash --browser=false"],
+      ["npm fund:*", "npm fund --no-browser"],
     ] as const) {
       expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
         decision: "allow",
