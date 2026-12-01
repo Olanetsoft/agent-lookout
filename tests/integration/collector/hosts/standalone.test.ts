@@ -22,12 +22,19 @@ import {
 
 type Signal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
+/** Where the stand-in process prints, and the system it says it runs on. */
+interface StandIn {
+  /** The file descriptor its output goes to. A terminal's when left out. */
+  printsTo?: number;
+  /** This one's when left out. */
+  platform?: NodeJS.Platform;
+}
+
 /**
  * A stand-in for the process the host runs in: it records the signals it is
- * given and every exit. Its output is a terminal's, unless `printsTo` is the
- * file descriptor it goes to.
+ * given and every exit.
  */
-function standInProcess(printsTo?: number) {
+function standInProcess({ printsTo, platform = process.platform }: StandIn = {}) {
   const listeners = new Map<Signal, () => void>();
   const exits: number[] = [];
   const output = printsTo === undefined ? { fd: 1, isTTY: true } : { fd: printsTo, isTTY: false };
@@ -41,6 +48,7 @@ function standInProcess(printsTo?: number) {
       },
       stdout: output,
       stderr: output,
+      platform,
       exit(code: number) {
         exits.push(code);
       },
@@ -194,8 +202,8 @@ async function isolatedEnv(overrides: Record<string, string> = {}) {
 }
 
 /** Starts the host and makes sure it is stopped when the test finishes, however it ends. */
-async function start(distDir: string, env: Record<string, string>, printsTo?: number) {
-  const proc = standInProcess(printsTo);
+async function start(distDir: string, env: Record<string, string>, standIn?: StandIn) {
+  const proc = standInProcess(standIn);
   const out = printer();
   const address = await runStandalone({ distDir, env, print: out.print, process: proc.host });
   onTestFinished(async () => {
@@ -596,10 +604,14 @@ describe("the standalone host", () => {
   if (process.platform !== "win32") keptOutputs.push(["/dev/null", async () => "/dev/null"]);
 
   test.each(keptOutputs)(
-    "with its output going to %s, a terminal closing leaves it running, and SIGTERM still stops it",
+    "away from Windows, with its output going to %s, a terminal closing leaves it running, and SIGTERM still stops it",
     async (_, file) => {
       const { env } = await isolatedEnv();
-      const host = await start(await distFolder(true), env, printingTo(await file(), "w"));
+      const host = await start(await distFolder(true), env, {
+        printsTo: printingTo(await file(), "w"),
+        // As on macOS, whatever system the test runs on.
+        platform: "darwin",
+      });
       const { port } = host.address as AddressInfo;
 
       host.send("SIGHUP");
@@ -612,6 +624,24 @@ describe("the standalone host", () => {
     },
   );
 
+  // Windows sends SIGHUP as the console window closes, and ends the process
+  // about 10 seconds later whatever it does.
+  test("on Windows, with its output going to a file, its console window closing stops it", async () => {
+    const { env } = await isolatedEnv();
+    const log = path.join(await tempDir(), "agent-lookout.log");
+    const host = await start(await distFolder(true), env, {
+      printsTo: printingTo(log, "w"),
+      platform: "win32",
+    });
+    const { port } = host.address as AddressInfo;
+
+    host.send("SIGHUP");
+    host.send("SIGHUP");
+
+    await vi.waitFor(() => expect(host.exits).toEqual([0]));
+    await expect(request(port, "/api/health")).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
+  });
+
   // As `agent-lookout | tee agent-lookout.log` prints. mkfifo is POSIX's.
   test.skipIf(process.platform === "win32")(
     "with its output going to a pipe, its terminal closing stops it",
@@ -620,7 +650,7 @@ describe("the standalone host", () => {
       execFileSync("mkfifo", [fifo]);
       const { env } = await isolatedEnv();
       // Read and written, so it opens without waiting for a reader.
-      const host = await start(await distFolder(true), env, printingTo(fifo, "r+"));
+      const host = await start(await distFolder(true), env, { printsTo: printingTo(fifo, "r+") });
       const { port } = host.address as AddressInfo;
 
       host.send("SIGHUP");

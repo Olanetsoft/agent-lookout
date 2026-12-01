@@ -36,6 +36,8 @@ export interface HostProcess {
   /** Where it prints: its file descriptor, and `isTTY`, true for a terminal. */
   stdout: Output;
   stderr: Output;
+  /** The system it runs on, as `process.platform` names it. */
+  platform: NodeJS.Platform;
   /** Ends the process with this exit code. */
   exit(code: number): void;
 }
@@ -67,12 +69,17 @@ export interface StandaloneOptions {
  * Starts the standalone server and stops it on SIGINT or SIGTERM, or on SIGHUP
  * when its terminal closes, ending the process with 0 once it has closed.
  *
- * A start whose output all goes to a file or `/dev/null`, as one run in the
- * background does, keeps running on SIGHUP. `nohup` cannot do that for it:
- * Node puts the SIGHUP that `nohup` ignores back to its default as it starts,
- * so a handler that does nothing is what keeps it. One that prints to a pipe,
- * as to `tee`, stops as one in a terminal does: the terminal closing ends
- * `tee` too.
+ * On macOS and Linux, a start whose output all goes to a file or `/dev/null`,
+ * as one run in the background does, keeps running on SIGHUP. `nohup` cannot
+ * do that for it: Node puts the SIGHUP that `nohup` ignores back to its
+ * default as it starts, so a handler that does nothing is what keeps it. One
+ * that prints to a pipe, as to `tee`, stops as one in a terminal does: the
+ * terminal closing ends `tee` too.
+ *
+ * On Windows, SIGHUP is its console window closing, and Windows ends the
+ * process about 10 seconds later whatever a handler does. So there it stops
+ * on SIGHUP wherever its output goes, and writes the rest of the history and
+ * ends each ssh before it is ended.
  *
  * A problem the person can act on, such as a refused address, a taken port or a
  * missing build, is printed as a sentence and ends the process with 1.
@@ -145,8 +152,11 @@ export async function runStandalone(options: StandaloneOptions): Promise<Address
   host.once("SIGINT", shutDown);
   host.once("SIGTERM", shutDown);
   let hungUp = false;
+  // Windows ends the process soon after its SIGHUP, so there it always stops in time.
+  const keepsRunning = () =>
+    host.platform !== "win32" && outlivesTerminal(host.stdout) && outlivesTerminal(host.stderr);
   host.on("SIGHUP", () => {
-    if (hungUp || (outlivesTerminal(host.stdout) && outlivesTerminal(host.stderr))) return;
+    if (hungUp || keepsRunning()) return;
     hungUp = true;
     shutDown();
   });

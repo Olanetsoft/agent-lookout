@@ -92,7 +92,7 @@ Open <http://127.0.0.1:4777>. Your sessions appear within a few seconds. If none
 nohup npx --yes agent-lookout > agent-lookout.log 2>&1 & disown
 ```
 
-`--yes` stops npm asking `Ok to proceed?`, since nothing would answer. What Agent Lookout prints goes to `agent-lookout.log`. `disown` stops bash and zsh from ending it when the terminal closes. A shell without `disown`, such as dash, needs it left out: while what it prints goes to a file, Agent Lookout keeps running when its terminal closes. One that prints to a terminal or a pipe, as to `tee`, stops when the terminal closes.
+`--yes` stops npm asking `Ok to proceed?`, since nothing would answer. What Agent Lookout prints goes to `agent-lookout.log`. `disown` stops bash and zsh from ending it when the terminal closes. A shell without `disown`, such as dash, needs it left out: on macOS and Linux, while what it prints goes to a file, Agent Lookout keeps running when its terminal closes. One that prints to a terminal or a pipe, as to `tee`, stops when the terminal closes.
 
 ### Another port
 
