@@ -20,15 +20,18 @@
  * line, split at the shell's separators, each read as its words with quotes,
  * backslashes and the `$` of `$'…'` taken out, and leading variable settings,
  * `!` and the shell's words that begin a clause, such as `then` and `do`,
- * passed over. The program is compared by its name alone, whatever its
- * capitals and its folder, so `RM` and `/bin/rm` are `rm`; the rule's other
- * words must follow in order, with any words between them, so an option
- * written before them does not step around the rule; and a command that
- * begins with a program that runs another, such as `sudo`, `xargs` or
- * `bash -c`, is read from each of its words. A rule that matches more than it
- * says there asks or denies more often, never less. Still, it is matched by
- * words as they are written: a command run another way, through a script, an
- * alias or a program not in `COMMAND_RUNNERS`, is not caught.
+ * passed over. The line is read a second time by `shellCommandWords`, with
+ * its quotes, substitutions, joined lines and redirections read as the shell
+ * reads them, and a command of either reading counts. The program is compared
+ * by its name alone, whatever its capitals and its folder, so `RM` and
+ * `/bin/rm` are `rm`; the rule's other words must follow in order, with any
+ * words between them, so an option written before them does not step around
+ * the rule; and a command that begins with a program that runs another, such
+ * as `sudo`, `xargs` or `bash -c`, is read from each of its words. A rule
+ * that matches more than it says there asks or denies more often, never
+ * less. Still, it is matched by words as they are written: a command run
+ * another way, through a script, an alias or a program not in
+ * `COMMAND_RUNNERS`, is not caught.
  */
 
 /**
@@ -661,6 +664,256 @@ export function looseCommandWords(command: string): string[][] {
       first += 1;
     }
     if (first < words.length) commands.push(words.slice(first));
+  }
+  return commands;
+}
+
+/**
+ * A variable set before a command, in the second reading, its value already
+ * read: `NAME=value`, and `NAME+=value` and `NAME[key]=value` too, so that
+ * `FOO="a b" git push` is `git push`.
+ */
+const SETTING = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+
+/** The words passed over before a command in the second reading: those of the first, and a group's braces. */
+const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
+
+/** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
+const MOST_READINGS_INSIDE = 8;
+
+/** A command being read: the line's own, or one inside `$( )`, `<( )` or backticks. */
+interface Frame {
+  words: string[];
+  /** The word being read, once one has begun. */
+  word: string | undefined;
+  /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
+  next: "word" | "target" | "here" | "here-tabs";
+  /** What ends it: `)`, a backtick, or nothing for the line's own. */
+  end: string;
+  /** The subshells open in it, whose `)` does not end it. */
+  open: number;
+  /** Where it began in the line, for the word it is part of. */
+  from: number;
+  /** Whether it is inside double quotes. */
+  quoted: boolean;
+}
+
+function frameAt(end: string, from: number): Frame {
+  return { words: [], word: undefined, next: "word", end, open: 0, from, quoted: false };
+}
+
+/**
+ * The words of every command in the line, read a second time, as the shell
+ * reads it, for a deny or an ask rule, which matches a command of either
+ * reading: a quoted word is one word whatever it holds, `fix(parser): x` or
+ * `a & b`; `$( )`, `${ }` and backticks are part of the word they are in,
+ * inside double quotes too, and the commands inside them are read as well;
+ * a backslash and a line break are taken out together, as the shell joins
+ * the lines; a redirection and its target, with its number, as in `2>&1`, a
+ * here-document's lines and a comment are passed over; an unclosed quote
+ * runs to the end; and the variables set before a command, `FOO="a b"`,
+ * `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause and a group's
+ * braces are passed over. A word with a space in it, after a program that
+ * runs another, as in `bash -c '…'`, is read as a line of its own too.
+ */
+export function shellCommandWords(command: string): string[][] {
+  return readAsTheShell(command, 0);
+}
+
+/** `shellCommandWords`, inside as many quoted words after a program that runs another. */
+function readAsTheShell(command: string, inside: number): string[][] {
+  const commands: string[][] = [];
+  const runLines: string[] = [];
+  const heres: { end: string; tabs: boolean }[] = [];
+  const frames: Frame[] = [frameAt("", 0)];
+  let frame = frames[0] as Frame;
+  let at = 0;
+
+  const add = (text: string) => {
+    frame.word = (frame.word ?? "") + text;
+  };
+  const endWord = () => {
+    const { word, next } = frame;
+    if (word === undefined) return;
+    frame.word = undefined;
+    frame.next = "word";
+    if (next === "word") frame.words.push(word);
+    else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
+  };
+  const endCommand = () => {
+    endWord();
+    frame.next = "word";
+    const words = frame.words.filter((word) => word !== "");
+    frame.words = [];
+    let first = 0;
+    for (;;) {
+      const word = words[first];
+      if (word === undefined) return;
+      if (!SETTING.test(word) && !WORDS_BEFORE_A_COMMAND.includes(word)) break;
+      first += 1;
+    }
+    const found = words.slice(first);
+    commands.push(found);
+    if (runsAnotherCommand(found[0] as string)) {
+      runLines.push(...found.slice(1).filter((word) => /\s/u.test(word)));
+    }
+  };
+  const open = (end: string) => {
+    frame = frameAt(end, at);
+    frames.push(frame);
+  };
+  /** Ends the innermost `$( )`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
+  const close = (to: number) => {
+    endCommand();
+    const { from } = frame;
+    frames.pop();
+    frame = frames.at(-1) as Frame;
+    add(command.slice(from, to));
+  };
+  /** Adds a `${ }` to the word whole, and goes past it. */
+  const braced = () => {
+    let depth = 0;
+    let to = at + 1;
+    for (; to < command.length; to += 1) {
+      const char = command[to];
+      if (char === "\\") to += 1;
+      else if (char === "{") depth += 1;
+      else if (char === "}" && (depth -= 1) === 0) {
+        to += 1;
+        break;
+      }
+    }
+    add(command.slice(at, to));
+    at = to;
+  };
+  /** Goes past the lines of the here-documents begun on the line that just ended. */
+  const skipHeres = () => {
+    for (const { end, tabs } of heres) {
+      while (at < command.length) {
+        const lineEnd = command.indexOf("\n", at);
+        const stop = lineEnd === -1 ? command.length : lineEnd;
+        const line = command.slice(at, stop);
+        const bare = tabs ? line.replace(/^\t+/, "") : line;
+        if (bare === end) {
+          at = stop + 1;
+          break;
+        }
+        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
+        if (frame.end === ")" && bare.startsWith(`${end})`)) {
+          at = stop - bare.length + end.length;
+          break;
+        }
+        at = stop + 1;
+      }
+    }
+    heres.length = 0;
+  };
+
+  while (at < command.length) {
+    const char = command[at] as string;
+    const next = command[at + 1];
+    if (frame.quoted) {
+      if (char === '"') frame.quoted = false;
+      else if (char === "\\" && next === "\n") at += 1;
+      else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
+        add(next);
+        at += 1;
+      } else if (char === "$" && next === "(") {
+        open(")");
+        at += 1;
+      } else if (char === "`") open("`");
+      else if (char === "$" && next === "{") {
+        braced();
+        continue;
+      } else add(char);
+      at += 1;
+      continue;
+    }
+    if (char === "\\") {
+      if (next !== undefined && next !== "\n") add(next);
+      at += 2;
+    } else if (char === "'") {
+      const quoteEnd = command.indexOf("'", at + 1);
+      const stop = quoteEnd === -1 ? command.length : quoteEnd;
+      add(command.slice(at + 1, stop));
+      at = stop + 1;
+    } else if (char === '"' || (char === "$" && next === '"')) {
+      add("");
+      frame.quoted = true;
+      at += char === "$" ? 2 : 1;
+    } else if (char === "$" && next === "'") {
+      // ANSI-C quotes, in which a backslash keeps the character after it.
+      let text = "";
+      at += 2;
+      while (at < command.length && command[at] !== "'") {
+        if (command[at] === "\\") at += 1;
+        text += command[at] ?? "";
+        at += 1;
+      }
+      add(text);
+      at += 1;
+    } else if (char === "$" && next === "(") {
+      open(")");
+      at += 2;
+    } else if (char === "$" && next === "{") {
+      braced();
+    } else if (char === "`") {
+      if (frame.end === "`") close(at + 1);
+      else open("`");
+      at += 1;
+    } else if (char === "#" && frame.word === undefined) {
+      const lineEnd = command.indexOf("\n", at);
+      at = lineEnd === -1 ? command.length : lineEnd;
+    } else if (char === "\n") {
+      endCommand();
+      at += 1;
+      skipHeres();
+    } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
+      endCommand();
+      at += 1;
+    } else if (char === "(") {
+      endCommand();
+      frame.open += 1;
+      at += 1;
+    } else if (char === ")") {
+      if (frame.open > 0) {
+        endCommand();
+        frame.open -= 1;
+      } else if (frame.end === ")") close(at + 1);
+      else endCommand();
+      at += 1;
+    } else if ((char === "<" || char === ">") && next === "(" && frame.word === undefined) {
+      open(")");
+      at += 2;
+    } else if (char === "<" || char === ">" || char === "&") {
+      // A redirection: a number before it is its own, and its target is no word of the command.
+      if (frame.word !== undefined && /^\d+$/.test(frame.word)) frame.word = undefined;
+      endWord();
+      if (command.startsWith("<<<", at)) {
+        frame.next = "target";
+        at += 3;
+      } else if (command.startsWith("<<", at)) {
+        const tabs = command[at + 2] === "-";
+        frame.next = tabs ? "here-tabs" : "here";
+        at += tabs ? 3 : 2;
+      } else {
+        frame.next = "target";
+        at += 1;
+        if (char === "&" && command[at] === ">") at += 1;
+        if (command[at] === ">" || command[at] === "&" || command[at] === "|") at += 1;
+      }
+    } else if (/\s/u.test(char)) {
+      endWord();
+      at += 1;
+    } else {
+      add(char);
+      at += 1;
+    }
+  }
+  while (frames.length > 1) close(command.length);
+  endCommand();
+  if (inside < MOST_READINGS_INSIDE) {
+    for (const line of runLines) commands.push(...readAsTheShell(line, inside + 1));
   }
   return commands;
 }

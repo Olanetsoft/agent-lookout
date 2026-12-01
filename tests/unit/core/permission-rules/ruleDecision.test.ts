@@ -207,6 +207,36 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
     }
   });
 
+  test("a deny rule finds its command across quotes, line breaks, substitutions and redirections, and an allow rule answers none of them", () => {
+    const heredoc = "git commit -m \"$(cat <<'EOF'\nfix(parser): x\n\nDon't.\nEOF\n)\" --no-verify";
+    for (const [denied, allowed, command] of [
+      ["git commit --no-verify:*", "git commit:*", 'git commit -m "fix(parser): x" --no-verify'],
+      ["git commit --no-verify:*", "git commit:*", 'git commit -m "a & b" --no-verify'],
+      ["git commit --no-verify:*", "git commit:*", heredoc],
+      ["gh pr merge --admin:*", "gh pr merge:*", "gh pr merge 12 \\\n  --squash \\\n  --admin"],
+      ["git push:*", "git push:*", 'GIT_SSH_COMMAND="ssh -i key" git push'],
+      ["rm:*", "rm:*", "2>/dev/null rm -rf dist"],
+      ["git push --force:*", "git push:*", "git push origin $(git branch --show-current) --force"],
+      [
+        "git push --force:*",
+        "git push:*",
+        'git push origin "$(git branch --show-current)" --force',
+      ],
+      ["git push --force:*", "git push:*", "git push origin HEAD:${BRANCH} --force"],
+      ["git push --force:*", "git push:*", "git push 2>&1 --force"],
+      ["kubectl delete:*", "kubectl delete:*", 'kubectl --context "prod (eu)" delete pod x'],
+      ["rm:*", "rm:*", "PATH+=:/opt/bin rm -rf dist"],
+    ] as const) {
+      const deny = rule({ decision: "deny", tool: "Bash", command: denied });
+      const allow = rule({ decision: "allow", tool: "Bash", command: allowed });
+      expect(decideByRules([allow, deny], bash(command)), command).toEqual({
+        decision: "deny",
+        rule: deny,
+      });
+      expect(decideByRules([allow], bash(command)), command).toBeNull();
+    }
+  });
+
   test("an option before or between a rule's words does not step around an ask or a deny rule over a broader allow", () => {
     const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
     const rules = [ALLOW_GIT, ASK_PUSH, DENY_RM];

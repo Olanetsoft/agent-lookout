@@ -10,6 +10,7 @@ import {
   runsAProgramByOption,
   runsCodeBySubcommand,
   sendsOrRunsCode,
+  shellCommandWords,
   wordsMatch,
 } from "./commandWords.ts";
 import {
@@ -33,10 +34,11 @@ import {
  * A deny or an ask rule only holds a request back, so it may match loosely:
  * a rule for a tool matches every request of that tool, a rule for an MCP
  * server alone, `mcp__docs`, every tool of that server, as in Claude Code's
- * own rules, and a rule for a command matches when any command in the line
- * has its words, read loosely (`looselyMatches`): the program by its name
- * whatever its capitals and folder, the other words in order with any words
- * between them. An allow rule matches only:
+ * own rules, and a rule for a command matches when any command in the line,
+ * split at its separators (`looseCommandWords`) or read as the shell reads
+ * it (`shellCommandWords`), has its words, read loosely (`looselyMatches`):
+ * the program by its name whatever its capitals and folder, the other words
+ * in order with any words between them. An allow rule matches only:
  *
  * - a request the person could allow by hand on the dashboard right now:
  *   `allowable`, which is the request's own `allow`, worked out by
@@ -94,13 +96,20 @@ function toolMatches(rule: PermissionRule, request: RuleRequest): boolean {
   return isServerName(rule.tool) && request.tool.startsWith(`${rule.tool}${MCP_SEPARATOR}`);
 }
 
-/** Whether a deny or an ask rule takes the request: loosely, by the words of any command in it. */
-function holdsBack(rule: PermissionRule, request: RuleRequest): boolean {
+/**
+ * Whether a deny or an ask rule takes the request: loosely, by the words of
+ * any command in it, as `commands` gives them for the request's command.
+ */
+function holdsBack(
+  rule: PermissionRule,
+  request: RuleRequest,
+  commands: (command: string) => string[][],
+): boolean {
   if (!toolMatches(rule, request)) return false;
   if (rule.command === undefined) return true;
   if (request.tool !== COMMAND_TOOL || request.command === undefined) return false;
   const wanted = ruleCommandOf(rule.command);
-  return looseCommandWords(request.command).some((words) => looselyMatches(wanted, words));
+  return commands(request.command).some((words) => looselyMatches(wanted, words));
 }
 
 /**
@@ -141,10 +150,16 @@ export function decideByRules(
   rules: readonly PermissionRule[],
   request: RuleRequest,
 ): RuleVerdict | null {
+  // The commands of both readings of the line, read once for all the rules:
+  // a command found by either is held back.
+  let read: string[][] | undefined;
+  const commands = (command: string) =>
+    (read ??= [...looseCommandWords(command), ...shellCommandWords(command)]);
   for (const decision of ORDER) {
-    const matches = decision === "allow" ? lets : holdsBack;
     const rule = rules.find(
-      (candidate) => candidate.decision === decision && matches(candidate, request),
+      (candidate) =>
+        candidate.decision === decision &&
+        (decision === "allow" ? lets(candidate, request) : holdsBack(candidate, request, commands)),
     );
     // Last, and once for all the rules, since it reads every path of the command.
     if (rule !== undefined && (decision !== "allow" || mayBeLet(request)))
