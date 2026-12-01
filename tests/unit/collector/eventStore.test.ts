@@ -76,6 +76,53 @@ test("events added once the clock is set back are after the newest a caller hold
   expect(store.list({ since: 95 }).map((item) => item.at)).toEqual([110, 100, 100, 100]);
 });
 
+test("with the id of the event a caller holds, one added after it in the same millisecond is listed", () => {
+  const store = createEventStore();
+  store.add([event(9), event(10, "a")]);
+  const [held] = store.list();
+  store.add([event(10, "b")]);
+  expect(store.list({ since: held?.at, after: held?.id }).map((item) => item.sessionName)).toEqual([
+    "demo-b",
+  ]);
+  const [next] = store.list();
+  expect(store.list({ since: next?.at, after: next?.id })).toEqual([]);
+});
+
+test("with the id of the event a caller holds, events added once the clock is set back come once each", () => {
+  const store = createEventStore();
+  store.add([event(90), event(100, "a")]);
+  // Set back to 40, and caught up at 100 again.
+  store.add([event(40)]);
+  expect(store.list({ since: 100, after: event(100, "a").id }).map((item) => item.at)).toEqual([
+    40,
+  ]);
+  store.add([event(60), event(100, "b")]);
+  expect(store.list({ since: 40, after: event(40).id }).map((item) => item.sessionName)).toEqual([
+    "demo-b",
+    "demo-a",
+  ]);
+  expect(store.list({ since: 100, after: event(100, "b").id })).toEqual([]);
+});
+
+test("an id no event held has leaves since to decide, as without one", () => {
+  const store = createEventStore();
+  store.add([event(90), event(100, "a"), event(100, "b"), event(40)]);
+  for (const since of [100, 95, 0]) {
+    expect(store.list({ since, after: "claude-code:gone@100:status-changed" })).toEqual(
+      store.list({ since }),
+    );
+  }
+  expect(store.list({ after: "claude-code:gone@100:status-changed" })).toEqual(store.list());
+});
+
+test("with two events of one id, those added after the first are listed", () => {
+  const store = createEventStore();
+  store.add([event(10, "a"), event(10, "b"), event(10, "a")]);
+  expect(
+    store.list({ since: 10, after: event(10, "a").id }).map((item) => item.sessionName),
+  ).toEqual(["demo-a", "demo-b"]);
+});
+
 test("a response never carries more than 200 events, and they are the newest", () => {
   const store = createEventStore();
   store.add(range(350));
