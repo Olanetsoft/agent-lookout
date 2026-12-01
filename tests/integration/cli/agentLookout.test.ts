@@ -250,6 +250,8 @@ describe("with nothing waiting", () => {
       idle: 1,
       stale: 0,
       waiting: [],
+      notConnected: [],
+      connecting: [],
     });
   }, 20_000);
 });

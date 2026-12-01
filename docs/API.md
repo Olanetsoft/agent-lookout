@@ -686,7 +686,7 @@ Another computer reads it only through SSH: with `AGENT_LOOKOUT_REMOTES` set the
 | Tool                   | Answers                                                                                                                                                            |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `list_sessions`        | Every session, or those with the `status` given, with its id, name, agent, status, reason, folder, branch, pull request, app, since and how long it has been quiet |
-| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each has waited, and a sentence that sums them up                                                          |
+| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each has waited, and a sentence that sums them up and names another computer that is not read              |
 | `sources`              | Each source's state in words, and its row of what its agent can and cannot report                                                                                  |
 
 A session's `pullRequest` is `{ number, checks }`, its number and the state of its checks, `failing`, `pending`, `passing` or `none`, only with `AGENT_LOOKOUT_PULL_REQUESTS=on` and for a branch that has one, and `null` otherwise. It never holds the title or the address. `agent-lookout status --json` gives a waiting session the same `pullRequest`, and leaves it out when there is none.

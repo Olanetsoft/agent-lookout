@@ -1,19 +1,24 @@
 // What `agent-lookout status` prints, worked out from one answer of
 // `/api/sessions`. Pure: the clock is passed in and nothing is read or written.
 //
-// The reasons and the format of a wait's length come from the core, as the
-// dashboard's do, so a wait reads the same here as there.
+// The reasons, the format of a wait's length and what is said of another
+// machine that is not read come from the core, as the dashboard's do, so a
+// wait reads the same here as there.
 
 import { formatDuration } from "../core/duration.ts";
 import { pullRequestSummaryOf, type PullRequestSummary } from "../core/sessions/pullRequest.ts";
 import {
   agentName,
   isMachineName,
+  isRemoteSource,
+  REMOTE_SOURCE_PREFIX,
+  SOURCE_STATES,
   WAITING_REASONS,
   type Session,
   type SourceHealth,
   type WaitingReason,
 } from "../core/sessions/session.ts";
+import { nothingNeedsYou, unseenMachines, unseenNote } from "../core/sessions/unseenMachines.ts";
 import { sessionTitle, waitingLabel } from "../core/notices/waiting.ts";
 import { REORDERING_MARKS } from "../core/text.ts";
 import { needsYou } from "../core/waits/answeredWaits.ts";
@@ -91,6 +96,25 @@ export interface StatusReport {
    * wait first, and a wait whose start is not known after the others.
    */
   waiting: WaitingSession[];
+  /** The other machines read over SSH, by name, with their state. */
+  machines: Machine[];
+}
+
+/** Another machine, named as `AGENT_LOOKOUT_REMOTES` names it, so it is safe to print as it is. */
+export type Machine = Pick<SourceHealth, "id" | "label" | "state">;
+
+/**
+ * The other machines in the answer, each by the name in its source's id. A
+ * source whose id names no machine is left out, and a state this version does
+ * not know is read as not connected, never as read.
+ */
+export function machinesOf(sources: ReportedSnapshot["sources"]): Machine[] {
+  return sources.flatMap((source) => {
+    const name = source.id.slice(REMOTE_SOURCE_PREFIX.length);
+    if (!isRemoteSource(source.id) || !isMachineName(name)) return [];
+    const state = SOURCE_STATES.includes(source.state) ? source.state : "error";
+    return [{ id: source.id, label: name, state }];
+  });
 }
 
 /** Shown in place of a length of time that is not known, as the dashboard shows it. */
@@ -122,6 +146,7 @@ export function statusReport(snapshot: ReportedSnapshot, now: number): StatusRep
     idle: 0,
     stale: 0,
     waiting: [],
+    machines: machinesOf(snapshot.sources),
   };
   for (const session of snapshot.sessions) {
     switch (session.status) {
@@ -232,7 +257,14 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** The first line: "2 need you · 3 working · 2 idle", with stale only when there are any. */
+/**
+ * The first line: "2 need you · 3 working · 2 idle", with stale only when
+ * there are any. While another machine is not read, its sessions are not
+ * known, so it is named at the end, as the dashboard's header names it, and
+ * with nothing waiting the line says so of the computers that are read, as
+ * the hero does: "Nothing on this computer needs you · 1 working · 0 idle ·
+ * devbox not connected".
+ */
 export function countsLine(report: StatusReport): string {
   if (!report.counted) {
     return report.searching
@@ -240,11 +272,15 @@ export function countsLine(report: StatusReport): string {
       : "No agent tool could be read, so nothing could be counted";
   }
   const parts = [
-    report.needsYou === 0 ? "Nothing needs you" : plural(report.needsYou, "needs you", "need you"),
+    report.needsYou === 0
+      ? nothingNeedsYou(report.machines)
+      : plural(report.needsYou, "needs you", "need you"),
     `${report.working} working`,
     `${report.idle} idle`,
   ];
   if (report.stale > 0) parts.push(`${report.stale} stale`);
+  const unseen = unseenNote(unseenMachines(report.machines));
+  if (unseen !== null) parts.push(unseen);
   return parts.join(" · ");
 }
 
@@ -292,11 +328,20 @@ const ESCAPED_IN_JSON = new RegExp(`[\\u007f-\\u009f\\u2028\\u2029${REORDERING_M
 /**
  * What `--json` prints. Names are given exactly as the source gave them, with
  * any character a terminal could act on written as a `\u` escape, so the JSON
- * reads back the same and printing it changes nothing on screen.
+ * reads back the same and printing it changes nothing on screen. The other
+ * machines whose sessions are not known are listed by name, as not connected
+ * or still connecting.
  */
 export function statusJson(report: StatusReport): string {
   const { counted, needsYou, working, idle, stale, waiting } = report;
-  const json = JSON.stringify({ counted, needsYou, working, idle, stale, waiting }, null, 2);
+  const unseen = unseenMachines(report.machines);
+  const notConnected = unseen.away.map((machine) => machine.label);
+  const connecting = unseen.connecting.map((machine) => machine.label);
+  const json = JSON.stringify(
+    { counted, needsYou, working, idle, stale, waiting, notConnected, connecting },
+    null,
+    2,
+  );
   return `${json.replace(
     ESCAPED_IN_JSON,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,

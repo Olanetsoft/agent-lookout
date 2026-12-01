@@ -60,7 +60,7 @@ Options:
   -v, --version    Print the version of agent-lookout
 
 Exit codes of status:
-  0  Nothing needs you
+  0  Nothing needs you on the computers that were read
   1  One or more sessions need you
   2  Agent Lookout could not be reached or read, has not read any agent
      yet, or the command was mistyped

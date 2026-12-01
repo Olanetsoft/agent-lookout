@@ -369,6 +369,42 @@ describe("sessions_needing_you", () => {
     );
   });
 
+  test("names another machine that is not connected, or still connecting, as the dashboard does", () => {
+    const machine = (name: string, state: SourceHealth["state"]): SourceHealth => ({
+      id: `remote:${name}`,
+      label: name,
+      machine: name,
+      state,
+      checkedAt: NOW,
+    });
+    const none = snapshot();
+    none.sessions = none.sessions.filter((session) => session.status !== "needs-you");
+    none.sources = [...none.sources, machine("devbox", "unavailable")];
+    expect(sessionsNeedingYou(none, NOW)).toMatchObject({
+      counted: true,
+      summary:
+        "Nothing on this computer needs you. devbox is not connected, so its sessions are not known.",
+      sessions: [],
+    });
+
+    // A machine in error is said once, with the machines not read.
+    const one = snapshot();
+    one.sessions = one.sessions.filter((session) => session.name === "search-indexing");
+    one.sources = [
+      { ...CLAUDE_CODE, state: "error" },
+      STATUS_FILES,
+      machine("lab", "ok"),
+      machine("devbox", "error"),
+      machine("gpu", "searching"),
+    ];
+    expect(sessionsNeedingYou(one, NOW).summary).toBe(
+      '1 session needs you: "search-indexing" (question, 31s). Claude Code could not be read, so its sessions are not counted. devbox is not connected, so its sessions are not known. gpu is still connecting, so its sessions are not known yet.',
+    );
+
+    none.sources = [...snapshot().sources, machine("lab", "ok")];
+    expect(sessionsNeedingYou(none, NOW).summary).toBe("Nothing needs you.");
+  });
+
   test("never holds what a waiting session is asking, which stays on this machine", () => {
     const asking = snapshot();
     asking.sessions = asking.sessions.map((session) =>

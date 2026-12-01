@@ -909,7 +909,7 @@ It has three commands:
 
 `status` and `mcp` only read the Agent Lookout that is already running. If none is running, they say so and how to start it.
 
-**Exit codes of `status`.** 0: nothing needs you. 1: a session needs you. 2: not known. Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you". Until any agent has been read, nothing was counted, and the code is 2.
+**Exit codes of `status`.** 0: nothing needs you on the computers that were read. 1: a session needs you. 2: not known. A machine that is switched off is no fault, so it does not make 2: the text and `--json` name it instead, in the hero's words (`src/core/sessions/unseenMachines.ts`). Every failure uses 2, even a Node.js that is too old, so a script never reads an error as "a session needs you". Until any agent has been read, nothing was counted, and the code is 2.
 
 **Safe printing.** Session names are written by other programs. `terminalText` in `statusReport.ts` takes out escape sequences and control characters, so a name cannot move the cursor or set a window title. tmux reads `#` as formatting, so when `runByTmux` in `agentLookout.ts` sees tmux running the command, each `#` is doubled.
 
@@ -924,7 +924,7 @@ It has three commands:
 | Tool                   | Answers                                                                                                                                                             |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_sessions`        | Every session, or those with the `status` given: id, name, agent, machine, status, reason, folder, branch, pull request, app, since, and how long it has been quiet |
-| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` in one sentence                                                                |
+| `sessions_needing_you` | The waiting sessions, longest wait first, with how long each waited, and a `summary` in one sentence that names another computer that is not read                   |
 | `sources`              | Each source's state in words, and its row of [what each agent can report](GUIDE.md#what-each-agent-can-report)                                                      |
 
 Each tool is marked read-only (`READ_ONLY`). None can jump to, stop or answer a session.

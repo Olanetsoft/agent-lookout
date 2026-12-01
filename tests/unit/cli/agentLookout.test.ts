@@ -141,6 +141,23 @@ describe("the exit code", () => {
     expect((await command(["status", "--json"], answers)).code).toBe(1);
   });
 
+  test("stays 0 and 1 while another machine is not connected, which the text names", async () => {
+    const away: ReportedSnapshot = {
+      ...quiet,
+      sources: [...quiet.sources, { id: "remote:devbox", label: "devbox", state: "unavailable" }],
+    };
+    const answers = { "http://127.0.0.1:4777": { kind: "answered", snapshot: away } as const };
+    expect(await command(["status"], answers)).toMatchObject({
+      code: 0,
+      stdout: "Nothing on this computer needs you · 1 working · 0 idle · devbox not connected\n",
+    });
+    expect(await command(["status", "--count"], answers)).toMatchObject({ code: 0, stdout: "0\n" });
+
+    const waiting = { ...away, sessions: [makeSession({ status: "needs-you" })] };
+    const one = { "http://127.0.0.1:4777": { kind: "answered", snapshot: waiting } as const };
+    expect(await command(["status", "--count"], one)).toMatchObject({ code: 1, stdout: "1\n" });
+  });
+
   test("is 2 before any agent has been read, in every way of printing, since nothing was counted", async () => {
     const looking: ReportedSnapshot = {
       sources: [{ id: "claude-code", label: "Claude Code", state: "searching" }],
