@@ -16,6 +16,7 @@ import {
   runsAProgramByOption,
   runsCodeBySubcommand,
   sendsOrRunsCode,
+  shellCommandWords,
   SUBCOMMANDS_THAT_RUN_CODE,
   wordsMatch,
 } from "@core/permission-rules/commandWords";
@@ -81,6 +82,8 @@ describe("one plain command, which an allow rule may answer", () => {
     // A variable set for the command.
     ["NODE_OPTIONS=--require=./evil.js npm test", "a variable set before it"],
     ["PATH=/tmp npm test", "PATH set before it"],
+    ["PATH+=:/x rm", "a value added to PATH before it"],
+    ["GIT_PAGER+=./x.sh git log", "a value added to a variable before it"],
     // Letters that look like others.
     ["npm tеst", "a Cyrillic e"],
     ["nрm test", "a Cyrillic r"],
@@ -125,6 +128,7 @@ describe("every command in a line, read loosely for a deny or an ask rule", () =
 
   test("variables set before a command, and a !, are passed over", () => {
     expect(looseCommandWords("FORCE=1 DEBUG=x rm -rf build")).toEqual([["rm", "-rf", "build"]]);
+    expect(looseCommandWords("PATH+=:/x rm x")).toEqual([["rm", "x"]]);
     expect(looseCommandWords("! git push")).toEqual([["git", "push"]]);
   });
 
@@ -161,9 +165,123 @@ describe("every command in a line, read loosely for a deny or an ask rule", () =
   });
 });
 
+describe("every command in a line, read a second time as the shell reads it", () => {
+  test("a quoted word is one word, whatever marks it holds", () => {
+    expect(shellCommandWords('git commit -m "fix(parser): a & b; c" --no-verify')).toEqual([
+      ["git", "commit", "-m", "fix(parser): a & b; c", "--no-verify"],
+    ]);
+    expect(shellCommandWords("kubectl --context 'prod (eu)' delete pod x")).toEqual([
+      ["kubectl", "--context", "prod (eu)", "delete", "pod", "x"],
+    ]);
+    expect(shellCommandWords("git commit -m 'a | b < c > d {e} `f`\ng' --no-verify")).toEqual([
+      ["git", "commit", "-m", "a | b < c > d {e} `f`\ng", "--no-verify"],
+    ]);
+  });
+
+  test("a backslash and a line break are taken out together", () => {
+    expect(shellCommandWords("gh pr merge 12 \\\n  --squash \\\n  --admin")).toEqual([
+      ["gh", "pr", "merge", "12", "--squash", "--admin"],
+    ]);
+    expect(shellCommandWords("gi\\\nt push")).toEqual([["git", "push"]]);
+  });
+
+  test("$( ), ${ } and backticks are part of their word, and the commands inside them are read too", () => {
+    expect(shellCommandWords("git push origin $(git branch --show-current) --force")).toEqual([
+      ["git", "branch", "--show-current"],
+      ["git", "push", "origin", "$(git branch --show-current)", "--force"],
+    ]);
+    expect(shellCommandWords('git push origin "$(echo "a)b")" --force')[1]).toEqual([
+      "git",
+      "push",
+      "origin",
+      '$(echo "a)b")',
+      "--force",
+    ]);
+    expect(shellCommandWords("git push origin HEAD:${BRANCH} --force")).toEqual([
+      ["git", "push", "origin", "HEAD:${BRANCH}", "--force"],
+    ]);
+    expect(shellCommandWords("git push origin `git branch --show-current` --force")).toEqual([
+      ["git", "branch", "--show-current"],
+      ["git", "push", "origin", "`git branch --show-current`", "--force"],
+    ]);
+  });
+
+  test("a redirection, its number and its target are passed over", () => {
+    for (const command of [
+      "git push > push.log --force",
+      "git push 2>&1 --force",
+      "git push 2>/dev/null --force",
+      "git push &>push.log --force",
+      "git push &>>push.log --force",
+      "git push >&2 --force",
+      "git push >|push.log --force",
+      "git push <<<yes --force",
+      "2>/dev/null git push --force",
+    ]) {
+      expect(shellCommandWords(command), command).toEqual([["git", "push", "--force"]]);
+    }
+  });
+
+  test("a here-document's lines and a comment are passed over", () => {
+    const message = "fix(parser): drop it\n\nDon't keep the (old) path.";
+    expect(
+      shellCommandWords(`git commit -m "$(cat <<'EOF'\n${message}\nEOF\n)" --no-verify`).at(-1),
+    ).toEqual(["git", "commit", "-m", `$(cat <<'EOF'\n${message}\nEOF\n)`, "--no-verify"]);
+    expect(
+      shellCommandWords(`git commit -m "$(cat <<EOF\n${message}\nEOF)" --no-verify`).at(-1),
+    ).toEqual(["git", "commit", "-m", `$(cat <<EOF\n${message}\nEOF)`, "--no-verify"]);
+    expect(shellCommandWords("cat <<-END > notes.txt\n\tx; y\n\tEND\ngit push --force")).toEqual([
+      ["cat"],
+      ["git", "push", "--force"],
+    ]);
+    expect(shellCommandWords("# don't push\ngit push --force # (now)")).toEqual([
+      ["git", "push", "--force"],
+    ]);
+  });
+
+  test("variables set before a command are passed over, quoted, added to or indexed", () => {
+    expect(shellCommandWords('GIT_SSH_COMMAND="ssh -i key" git push')).toEqual([["git", "push"]]);
+    expect(shellCommandWords("PATH+=:/opt/bin A[1]=x rm -rf dist")).toEqual([
+      ["rm", "-rf", "dist"],
+    ]);
+    expect(shellCommandWords("{ rm x; }")).toEqual([["rm", "x"]]);
+  });
+
+  test("an unclosed quote runs to the end", () => {
+    expect(shellCommandWords('echo "a; git push --force')).toEqual([
+      ["echo", "a; git push --force"],
+    ]);
+    expect(shellCommandWords("echo $(git push")).toEqual([
+      ["git", "push"],
+      ["echo", "$(git push"],
+    ]);
+  });
+
+  test("a substitution read already stands as $() in a word read again as a line", () => {
+    expect(shellCommandWords('sudo "rm -rf $(pwd)/dist"')).toEqual([
+      ["pwd"],
+      ["sudo", "rm -rf $(pwd)/dist"],
+      ["rm", "-rf", "$()/dist"],
+    ]);
+  });
+
+  test("a quoted word after a program that runs another is read as a line too", () => {
+    expect(shellCommandWords(`bash -c 'git commit -m "fix(x)" --no-verify'`)).toContainEqual([
+      "git",
+      "commit",
+      "-m",
+      "fix(x)",
+      "--no-verify",
+    ]);
+  });
+});
+
 describe("a deny or an ask rule's command, matched loosely, which only holds more back", () => {
+  /** As `holdsBack` in ruleDecision.ts: a command of either reading. */
   const matches = (rule: string, command: string) =>
-    looseCommandWords(command).some((words) => looselyMatches(ruleCommandOf(rule), words));
+    [...looseCommandWords(command), ...shellCommandWords(command)].some((words) =>
+      looselyMatches(ruleCommandOf(rule), words),
+    );
 
   test.each([
     ["git push:*", "git push origin"],
@@ -205,6 +323,40 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     ["ls", "sudo ls"],
     // More than it says, which is the safe way to be wrong.
     ["git push:*", "git commit -m push"],
+    // A parenthesis, a brace, a backtick, ;, &, |, <, > or a line break in a quoted
+    // word, a \ line break, $( ), ${ }, backticks or a redirection among its words,
+    // and a redirection or a variable set with quotes, += or an index before it.
+    ["git commit --no-verify:*", 'git commit -m "fix(parser): drop it" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "docs: this & that" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "one; two" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "a | b" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "a < b > c" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "drop {x}" --no-verify'],
+    ["git commit --no-verify:*", "git commit -m 'use `x`' --no-verify"],
+    ["git commit --no-verify:*", 'git commit -m "use `x`" --no-verify'],
+    ["git commit --no-verify:*", 'git commit -m "one\ntwo" --no-verify'],
+    ["gh pr merge --admin:*", "gh pr merge 12 \\\n  --squash \\\n  --admin"],
+    ["git push:*", "gi\\\nt push"],
+    ["git push:*", 'GIT_SSH_COMMAND="ssh -i key" git push'],
+    ["rm:*", "2>/dev/null rm -rf dist"],
+    ["git push --force:*", "git push origin $(git branch --show-current) --force"],
+    ["git push --force:*", 'git push origin "$(git branch --show-current)" --force'],
+    ["git push --force:*", "git push origin HEAD:${BRANCH} --force"],
+    ["git push --force:*", "git push origin `git branch --show-current` --force"],
+    [
+      "git commit --no-verify:*",
+      "git commit -m \"$(cat <<'EOF'\nfix(parser): drop it\n\nDon't keep it.\nEOF\n)\" --no-verify",
+    ],
+    ["kubectl delete:*", 'kubectl --context "prod (eu)" delete pod x'],
+    ["git push --force:*", "git push > push.log --force"],
+    ["git push --force:*", "git push 2>&1 --force"],
+    ["git push --force:*", "git push &>push.log --force"],
+    ["git push --force:*", "git push >&2 --force"],
+    ["git push --force:*", "git push >|push.log --force"],
+    ["git push --force:*", "git push <<<yes --force"],
+    ["rm:*", "PATH+=:/opt/bin rm -rf dist"],
+    ["rm:*", "A[1]=x rm -rf dist"],
+    ["git commit --no-verify:*", `bash -c 'git commit -m "fix(x)" --no-verify'`],
   ])("%j holds back %j", (rule, command) => {
     expect(matches(rule, command)).toBe(true);
   });
@@ -234,6 +386,29 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     const started = performance.now();
     expect(matches("git push --force:*", command)).toBe(false);
     expect(matches("git push:*", command)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("substitutions inside one another, each after a program that runs another, are read in good time", () => {
+    const nested = (levels: number) => {
+      let line = "x y";
+      for (let level = 0; level < levels; level += 1) line = `sudo "$(${line})"`;
+      return line;
+    };
+    const unit = `${nested(16)}; `;
+    const wide = unit.repeat(Math.floor(4_000 / unit.length));
+    const started = performance.now();
+    expect(shellCommandWords(nested(18))).toHaveLength(19);
+    expect(matches("rm:*", `rm -rf dist; ${nested(18)}`)).toBe(true);
+    expect(matches("git push --force:*", wide)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line of substitutions inside one another is read in good time", () => {
+    const command = `${"$(".repeat(2_000)}git push --force${")".repeat(2_000)}`;
+    const started = performance.now();
+    expect(matches("git push --force:*", command)).toBe(true);
+    expect(matches("git push --force:*", `sudo ${'"a b" '.repeat(1_000)}`)).toBe(false);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
@@ -564,6 +739,13 @@ describe("an option through which a program runs another", () => {
     ["go build --toolexec ./x ."],
     ["npm test --script-shell=./x.sh"],
     ["git -c core.pager=./x log"],
+    ["git --config-env=core.pager=PAGER log"],
+    ["git --exec-path=./x status"],
+    ["git fetch --upload-pack=./x.sh"],
+    ["git push --receive-pack=./x.sh"],
+    ["go vet -vettool=./x ./..."],
+    ["npm test --node-options=--require=./y.js"],
+    ["npm test --call=./x.sh"],
   ])("%s", (command) => {
     expect(runsAProgramByOption(command.split(" "))).toBe(true);
   });
@@ -572,6 +754,89 @@ describe("an option through which a program runs another", () => {
     expect(runsAProgramByOption(["go", "test", "-run", "TestX"])).toBe(false);
     expect(runsAProgramByOption(["git", "commit", "--cached"])).toBe(false);
     expect(runsAProgramByOption(["npm", "test", "--watch"])).toBe(false);
+  });
+
+  test.each([
+    // git takes any start of a long option's name after two dashes.
+    ["git fetch --upload-pac=./x.sh"],
+    ["git fetch --upl=./x.sh"],
+    ["git pull --upload-pac=./x.sh"],
+    ["git push --receive-p=./x.sh"],
+    ["git push --exec=./x.sh"],
+    ["git push --exe ./x.sh"],
+    ["git push --e=./x.sh"],
+    ["git ls-remote --exec=./x.sh"],
+    ["git ls-remote --upload-p=./x.sh"],
+    ["git ls-remote --u=./x.sh"],
+    ["git clone --upload-p=./x.sh origin"],
+    ["git clone --u=./x.sh origin"],
+    ["git clone --config core.sshCommand=./x.sh origin"],
+    ["git clone --conf=core.sshCommand=./x.sh origin"],
+    ["git rebase --exec ./x.sh main"],
+    // git clone's -u and -c, and git rebase's -x, attached or after other letters.
+    ["git clone -u ./x.sh origin"],
+    ["git clone -u./x.sh origin"],
+    ["git clone -ccore.sshCommand=./x.sh origin"],
+    ["git clone -qc k=v origin"],
+    ["git CLONE -u ./x.sh origin"],
+    ["/usr/libexec/git-core/git-clone -u ./x.sh origin"],
+    ["git rebase -x ./x.sh main"],
+    ["git rebase -ix./x.sh main"],
+    // npm takes a start of two letters or more, after one dash or two.
+    ["npm test --script-shel=./x.sh"],
+    ["npm test --script-s ./x.sh"],
+    ["npm test --scri=./x.sh"],
+    ["npm test -script-s ./x.sh"],
+    ["npm test --node-o=--require=./y.js"],
+  ])("%s, with its option shortened as the program takes it", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    // npm takes any number of `no-`, in any capitals, and still the value, after `=` or as the next word.
+    ["npm test --no-script-shell=./x.sh"],
+    ["npm test --no-script-shell ./x.sh"],
+    ["npm test -no-script-shell=./x.sh"],
+    ["npm test --no-no-script-s=./x.sh"],
+    ["npm test --NO-no-script-shell=./x.sh"],
+    ["npm test --no-node-options=--require=./y.js"],
+    ["npm test --no-no-node-o=--require=./y.js"],
+    // git grep's pager and git difftool's command.
+    ["git grep -O./x.sh needle"],
+    ["git grep -iO./x.sh needle"],
+    ["git grep --open-files-in-pager=./x.sh needle"],
+    ["git grep --open=./x.sh needle"],
+    ["git difftool -x ./x.sh"],
+    ["git difftool -yx./x.sh"],
+    ["git difftool --extcmd=./x.sh"],
+    // The program go's linker runs.
+    ["go build -ldflags=-extld=./x.sh ."],
+    ["go build -ldflags=all=-extld=./x.sh ."],
+    ["go build -ldflags all=-extld=./x.sh ."],
+    ["go test -ldflags -extld=./x.sh ."],
+    // And the archiver it runs for -buildmode=c-archive.
+    ["go build -buildmode=c-archive -ldflags=-extar=./x.sh ."],
+    ["go build -ldflags -extar=./x.sh ."],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["git log -- x"],
+    ["git ls-files -co --exclude-standard"],
+    ["git push -u origin main"],
+    ["git add -u"],
+    ["git rebase --continue"],
+    ["git clone --depth 1 origin"],
+    ["npm test -- --watch"],
+    ["npm test -w demo"],
+    ["npm test --no-audit"],
+    ["git grep -o needle"],
+    ["git diff -Oorder.txt"],
+    ["git clean -fdx"],
+    ["go build -ldflags=-s -o out ."],
+  ])("%s is not, as no start of such an option is in it", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
   });
 });
 

@@ -20,15 +20,18 @@
  * line, split at the shell's separators, each read as its words with quotes,
  * backslashes and the `$` of `$'…'` taken out, and leading variable settings,
  * `!` and the shell's words that begin a clause, such as `then` and `do`,
- * passed over. The program is compared by its name alone, whatever its
- * capitals and its folder, so `RM` and `/bin/rm` are `rm`; the rule's other
- * words must follow in order, with any words between them, so an option
- * written before them does not step around the rule; and a command that
- * begins with a program that runs another, such as `sudo`, `xargs` or
- * `bash -c`, is read from each of its words. A rule that matches more than it
- * says there asks or denies more often, never less. Still, it is matched by
- * words as they are written: a command run another way, through a script, an
- * alias or a program not in `COMMAND_RUNNERS`, is not caught.
+ * passed over. The line is read a second time by `shellCommandWords`, with
+ * its quotes, substitutions, joined lines and redirections read as the shell
+ * reads them, and a command of either reading counts. The program is compared
+ * by its name alone, whatever its capitals and its folder, so `RM` and
+ * `/bin/rm` are `rm`; the rule's other words must follow in order, with any
+ * words between them, so an option written before them does not step around
+ * the rule; and a command that begins with a program that runs another, such
+ * as `sudo`, `xargs` or `bash -c`, is read from each of its words. A rule
+ * that matches more than it says there asks or denies more often, never
+ * less. Still, it is matched by words as they are written: a command run
+ * another way, through a script, an alias or a program not in
+ * `COMMAND_RUNNERS`, is not caught.
  */
 
 /**
@@ -322,27 +325,100 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
 /**
  * The options through which a program runs another program named in them:
  * `go test -exec=./x`, `go build -toolexec`, `npm test --script-shell=./x`,
- * `git -c core.pager=./x log`. Written without their dashes, as an option is
- * found with one dash or two, and with or without `=` and a value. Compared in
- * their own capitals: git's `-C`, which names a folder, is not its `-c`.
+ * `git -c core.pager=./x log`, `git push --exec=./x`,
+ * `git grep --open-files-in-pager=./x`, `git difftool --extcmd=./x`. Written
+ * without their dashes, as an option is found with one dash or two, and with
+ * or without `=` and a value. Compared in their own capitals: git's `-C`,
+ * which names a folder, is not its `-c`.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
-  git: ["c", "config-env", "exec-path", "receive-pack", "upload-pack"],
+  git: [
+    "c",
+    "config-env",
+    "exec",
+    "exec-path",
+    "extcmd",
+    "open-files-in-pager",
+    "receive-pack",
+    "upload-pack",
+  ],
   go: ["exec", "toolexec", "vettool"],
   npm: ["call", "node-options", "script-shell"],
 };
 
-/** Whether a command's words hold an option through which its program runs another. */
+/**
+ * The `no-` npm takes before an option's name, any number of times and in
+ * any capitals, and after which it still takes the option's value:
+ * `npm test --no-script-shell=./x` runs `./x`.
+ */
+const NPM_NO = /^(?:no-)+/i;
+
+/**
+ * What in a word of a go command names a program its linker runs: the
+ * linker, in `-ldflags=-extld=./x`, `-ldflags all=-extld=./x` or with
+ * `-extldflags`, and the archiver of `-buildmode=c-archive`, in
+ * `-ldflags=-extar=./x`.
+ */
+const GO_LINKER: readonly string[] = ["-extld", "-extar"];
+
+/**
+ * The programs that take any start of a long option's name that no other
+ * option shares, as `git fetch --upload-pac` for `--upload-pack`, and how
+ * they take it: git after two dashes only, from one letter, since its
+ * `ls-files -co` is two short options; npm after one dash or two, from two
+ * letters. Any start counts, shared or not, which refuses more than it must.
+ */
+const TAKES_A_SHORTENED_OPTION: Readonly<Record<string, { dashes: number; letters: number }>> = {
+  git: { dashes: 2, letters: 1 },
+  npm: { dashes: 1, letters: 2 },
+};
+
+/**
+ * The one-letter options through which a git subcommand runs a program, which
+ * git takes attached to their value or after other letters too: `git clone -u
+ * ./x`, `git clone -qc core.sshCommand=./x`, `git rebase -x./x`, `git difftool
+ * -yx ./x`, `git grep -O./x`. Each is read after its subcommand only, as `git
+ * push -u` and `git add -u` are ordinary, and in its own capitals, as `git grep
+ * -o` is.
+ */
+const GIT_LETTERS_THAT_RUN_A_PROGRAM: ReadonlyMap<string, string> = new Map([
+  ["clone", "cu"],
+  ["difftool", "x"],
+  ["grep", "O"],
+  ["rebase", "x"],
+]);
+
+/**
+ * Whether a command's words hold an option through which its program runs
+ * another, whole or shortened as the program takes it, for npm after any
+ * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
+ * is empty; or, for go, a word that names a program its linker runs (`GO_LINKER`).
+ * A git subcommand is found wherever its word is, in any capitals, and in a
+ * program named for it, such as `git-clone`, which refuses more than it must.
+ */
 export function runsAProgramByOption(words: readonly string[]): boolean {
   const [first, ...rest] = words;
   if (first === undefined) return false;
-  const program = nameIn(programOf(first), Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
+  const named = programOf(first);
+  const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
   const options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
+  const shortened = TAKES_A_SHORTENED_OPTION[program];
+  const lettersOf = (word: string) =>
+    program === "git" ? (GIT_LETTERS_THAT_RUN_A_PROGRAM.get(word.toLowerCase()) ?? "") : "";
+  let letters = lettersOf(named.replace(/^git-/, ""));
   return rest.some((word) => {
+    letters += lettersOf(word);
+    if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
     if (!word.startsWith("-")) return false;
-    const [name = ""] = word.replace(/^-+/, "").split("=");
-    return options.includes(name);
+    const bare = word.replace(/^-+/, "");
+    const [written = ""] = bare.split("=");
+    const name = program === "npm" ? written.replace(NPM_NO, "") : written;
+    if (options.includes(name)) return true;
+    const dashes = word.length - bare.length;
+    if (dashes === 1 && [...letters].some((letter) => bare.includes(letter))) return true;
+    if (shortened === undefined || name.length < shortened.letters) return false;
+    return dashes >= shortened.dashes && options.some((option) => option.startsWith(name));
   });
 }
 
@@ -556,8 +632,8 @@ export function folderReachesOwnFiles(folder: string, ownPaths: readonly string[
 /** A character a word of a plain command may hold: nothing any shell gives a meaning to. */
 const PLAIN_WORD = /^[A-Za-z0-9_\-.,/:=+@%]+$/;
 
-/** A word that sets a variable for the command after it, `NAME=value`. */
-export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A word that sets a variable for the command after it, `NAME=value` or `NAME+=value`. */
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 
 /**
  * The words of one plain command, as they run, or null when the command is
@@ -572,7 +648,7 @@ export function plainCommandWords(command: string): string[] | null {
     // zsh expands `=word` to the path of the program `word`.
     if (word.startsWith("=")) return null;
   }
-  // `NAME=value command` runs the command with another environment.
+  // `NAME=value command` and `NAME+=value command` run the command with another environment.
   if (ASSIGNMENT.test(words[0] as string)) return null;
   return words;
 }
@@ -620,6 +696,296 @@ export function looseCommandWords(command: string): string[][] {
       first += 1;
     }
     if (first < words.length) commands.push(words.slice(first));
+  }
+  return commands;
+}
+
+/**
+ * A variable set before a command, in the second reading, its value already
+ * read: `NAME=value`, and `NAME+=value` and `NAME[key]=value` too, so that
+ * `FOO="a b" git push` is `git push`.
+ */
+const SETTING = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+
+/** The words passed over before a command in the second reading: those of the first, and a group's braces. */
+const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
+
+/** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
+const MOST_READINGS_INSIDE = 8;
+
+/**
+ * What a `$( )`, `<( )` or backticks the second reading has read stands for
+ * in a word it reads again as a line: the shell's empty substitution. Read
+ * again, the commands inside would be read once more at each level, which
+ * takes twice as long for each one inside another.
+ */
+const READ_ALREADY = "$()";
+
+/** A command being read: the line's own, or one inside `$( )`, `<( )` or backticks. */
+interface Frame {
+  words: string[];
+  /** Each of its words as it is read again, after a program that runs another. */
+  again: string[];
+  /** The word being read, once one has begun. */
+  word: string | undefined;
+  /** The word being read as it is read again, with `READ_ALREADY` for each substitution in it. */
+  wordAgain: string;
+  /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
+  next: "word" | "target" | "here" | "here-tabs";
+  /** What ends it: `)`, a backtick, or nothing for the line's own. */
+  end: string;
+  /** The subshells open in it, whose `)` does not end it. */
+  open: number;
+  /** Where it began in the line, for the word it is part of. */
+  from: number;
+  /** Whether it is inside double quotes. */
+  quoted: boolean;
+}
+
+function frameAt(end: string, from: number): Frame {
+  return {
+    words: [],
+    again: [],
+    word: undefined,
+    wordAgain: "",
+    next: "word",
+    end,
+    open: 0,
+    from,
+    quoted: false,
+  };
+}
+
+/**
+ * The words of every command in the line, read a second time, as the shell
+ * reads it, for a deny or an ask rule, which matches a command of either
+ * reading: a quoted word is one word whatever it holds, `fix(parser): x` or
+ * `a & b`; `$( )`, `${ }` and backticks are part of the word they are in,
+ * inside double quotes too, and the commands inside them are read as well;
+ * a backslash and a line break are taken out together, as the shell joins
+ * the lines; a redirection and its target, with its number, as in `2>&1`, a
+ * here-document's lines and a comment are passed over; an unclosed quote
+ * runs to the end; and the variables set before a command, `FOO="a b"`,
+ * `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause and a group's
+ * braces are passed over. A word with a space in it, after a program that
+ * runs another, as in `bash -c '…'`, is read as a line of its own too, with
+ * the substitutions in it already read left out (`READ_ALREADY`), up to
+ * `MOST_READINGS_INSIDE` such words one inside another.
+ */
+export function shellCommandWords(command: string): string[][] {
+  return readAsTheShell(command, 0);
+}
+
+/** `shellCommandWords`, inside as many quoted words after a program that runs another. */
+function readAsTheShell(command: string, inside: number): string[][] {
+  const commands: string[][] = [];
+  const runLines: string[] = [];
+  const heres: { end: string; tabs: boolean }[] = [];
+  const frames: Frame[] = [frameAt("", 0)];
+  let frame = frames[0] as Frame;
+  let at = 0;
+
+  const add = (text: string, again = text) => {
+    frame.word = (frame.word ?? "") + text;
+    frame.wordAgain += again;
+  };
+  const dropWord = () => {
+    frame.word = undefined;
+    frame.wordAgain = "";
+  };
+  const endWord = () => {
+    const { word, wordAgain, next } = frame;
+    if (word === undefined) return;
+    dropWord();
+    frame.next = "word";
+    if (next === "word") {
+      frame.words.push(word);
+      frame.again.push(wordAgain);
+    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
+  };
+  const endCommand = () => {
+    endWord();
+    frame.next = "word";
+    const words: string[] = [];
+    const again: string[] = [];
+    for (const [index, word] of frame.words.entries()) {
+      if (word === "") continue;
+      words.push(word);
+      again.push(frame.again[index] ?? word);
+    }
+    frame.words = [];
+    frame.again = [];
+    let first = 0;
+    for (;;) {
+      const word = words[first];
+      if (word === undefined) return;
+      if (!SETTING.test(word) && !WORDS_BEFORE_A_COMMAND.includes(word)) break;
+      first += 1;
+    }
+    const found = words.slice(first);
+    commands.push(found);
+    if (runsAnotherCommand(found[0] as string)) {
+      for (const word of again.slice(first + 1)) if (/\s/u.test(word)) runLines.push(word);
+    }
+  };
+  const open = (end: string) => {
+    frame = frameAt(end, at);
+    frames.push(frame);
+  };
+  /** Ends the innermost `$( )`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
+  const close = (to: number) => {
+    endCommand();
+    const { from } = frame;
+    frames.pop();
+    frame = frames.at(-1) as Frame;
+    add(command.slice(from, to), READ_ALREADY);
+  };
+  /** Adds a `${ }` to the word whole, and goes past it. */
+  const braced = () => {
+    let depth = 0;
+    let to = at + 1;
+    for (; to < command.length; to += 1) {
+      const char = command[to];
+      if (char === "\\") to += 1;
+      else if (char === "{") depth += 1;
+      else if (char === "}" && (depth -= 1) === 0) {
+        to += 1;
+        break;
+      }
+    }
+    add(command.slice(at, to));
+    at = to;
+  };
+  /** Goes past the lines of the here-documents begun on the line that just ended. */
+  const skipHeres = () => {
+    for (const { end, tabs } of heres) {
+      while (at < command.length) {
+        const lineEnd = command.indexOf("\n", at);
+        const stop = lineEnd === -1 ? command.length : lineEnd;
+        const line = command.slice(at, stop);
+        const bare = tabs ? line.replace(/^\t+/, "") : line;
+        if (bare === end) {
+          at = stop + 1;
+          break;
+        }
+        // Inside `$( )`, the shell also ends one at its word with the `)` straight after it.
+        if (frame.end === ")" && bare.startsWith(`${end})`)) {
+          at = stop - bare.length + end.length;
+          break;
+        }
+        at = stop + 1;
+      }
+    }
+    heres.length = 0;
+  };
+
+  while (at < command.length) {
+    const char = command[at] as string;
+    const next = command[at + 1];
+    if (frame.quoted) {
+      if (char === '"') frame.quoted = false;
+      else if (char === "\\" && next === "\n") at += 1;
+      else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
+        add(next);
+        at += 1;
+      } else if (char === "$" && next === "(") {
+        open(")");
+        at += 1;
+      } else if (char === "`") open("`");
+      else if (char === "$" && next === "{") {
+        braced();
+        continue;
+      } else add(char);
+      at += 1;
+      continue;
+    }
+    if (char === "\\") {
+      if (next !== undefined && next !== "\n") add(next);
+      at += 2;
+    } else if (char === "'") {
+      const quoteEnd = command.indexOf("'", at + 1);
+      const stop = quoteEnd === -1 ? command.length : quoteEnd;
+      add(command.slice(at + 1, stop));
+      at = stop + 1;
+    } else if (char === '"' || (char === "$" && next === '"')) {
+      add("");
+      frame.quoted = true;
+      at += char === "$" ? 2 : 1;
+    } else if (char === "$" && next === "'") {
+      // ANSI-C quotes, in which a backslash keeps the character after it.
+      let text = "";
+      at += 2;
+      while (at < command.length && command[at] !== "'") {
+        if (command[at] === "\\") at += 1;
+        text += command[at] ?? "";
+        at += 1;
+      }
+      add(text);
+      at += 1;
+    } else if (char === "$" && next === "(") {
+      open(")");
+      at += 2;
+    } else if (char === "$" && next === "{") {
+      braced();
+    } else if (char === "`") {
+      if (frame.end === "`") close(at + 1);
+      else open("`");
+      at += 1;
+    } else if (char === "#" && frame.word === undefined) {
+      const lineEnd = command.indexOf("\n", at);
+      at = lineEnd === -1 ? command.length : lineEnd;
+    } else if (char === "\n") {
+      endCommand();
+      at += 1;
+      skipHeres();
+    } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
+      endCommand();
+      at += 1;
+    } else if (char === "(") {
+      endCommand();
+      frame.open += 1;
+      at += 1;
+    } else if (char === ")") {
+      if (frame.open > 0) {
+        endCommand();
+        frame.open -= 1;
+      } else if (frame.end === ")") close(at + 1);
+      else endCommand();
+      at += 1;
+    } else if ((char === "<" || char === ">") && next === "(" && frame.word === undefined) {
+      open(")");
+      at += 2;
+    } else if (char === "<" || char === ">" || char === "&") {
+      // A redirection: a number before it is its own, and its target is no word of the command.
+      if (frame.word !== undefined && /^\d+$/.test(frame.word)) dropWord();
+      endWord();
+      if (command.startsWith("<<<", at)) {
+        frame.next = "target";
+        at += 3;
+      } else if (command.startsWith("<<", at)) {
+        const tabs = command[at + 2] === "-";
+        frame.next = tabs ? "here-tabs" : "here";
+        at += tabs ? 3 : 2;
+      } else {
+        frame.next = "target";
+        at += 1;
+        if (char === "&" && command[at] === ">") at += 1;
+        if (command[at] === ">" || command[at] === "&" || command[at] === "|") at += 1;
+      }
+    } else if (/\s/u.test(char)) {
+      endWord();
+      at += 1;
+    } else {
+      add(char);
+      at += 1;
+    }
+  }
+  while (frames.length > 1) close(command.length);
+  endCommand();
+  if (inside < MOST_READINGS_INSIDE) {
+    for (const line of runLines) {
+      for (const found of readAsTheShell(line, inside + 1)) commands.push(found);
+    }
   }
   return commands;
 }

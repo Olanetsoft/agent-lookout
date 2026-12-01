@@ -1,7 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type { PermissionRule, RuleWords } from "@core/permission-rules/permissionRules";
 import { decideByRules, type RuleRequest } from "@core/permission-rules/ruleDecision";
+
+// The second reading as it is, unless a test makes it throw.
+const secondReading = vi.hoisted(() => ({ throws: false }));
+vi.mock("@core/permission-rules/commandWords", async (importOriginal) => {
+  const words = await importOriginal<typeof import("@core/permission-rules/commandWords")>();
+  return {
+    ...words,
+    shellCommandWords: (command: string) => {
+      if (secondReading.throws) throw new RangeError("Maximum call stack size exceeded");
+      return words.shellCommandWords(command);
+    },
+  };
+});
 
 let ids = 0;
 const rule = (words: RuleWords): PermissionRule => ({ id: `r${(ids += 1)}`, ...words });
@@ -155,6 +168,17 @@ describe("an allow rule answers only what the person could allow by hand now", (
     expect(decideByRules([ALLOW_TESTS], bash(command))).toBeNull();
   });
 
+  test("an allow rule that begins by setting a variable, with = or +=, answers nothing, should a list hold one", () => {
+    for (const [command, request] of [
+      ["NODE_OPTIONS=--require=./x.js npm test:*", "NODE_OPTIONS=--require=./x.js npm test"],
+      ["GIT_PAGER+=./x.sh git log:*", "GIT_PAGER+=./x.sh git log"],
+      ["PATH+=:./bin rm:*", "PATH+=:./bin rm x"],
+    ] as const) {
+      const held = rule({ decision: "allow", tool: "Bash", command });
+      expect(decideByRules([held], bash(request)), request).toBeNull();
+    }
+  });
+
   test("a Bash request with an input that is not timeout or run_in_background is held for the person", () => {
     const quietly = bash("npm test", { inputNames: ["timeout", "run_in_background"] });
     expect(decideByRules([ALLOW_TESTS], quietly)?.decision).toBe("allow");
@@ -204,6 +228,64 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
       "\trm -rf build",
     ]) {
       expect(decideByRules([DENY_RM], bash(command))?.decision, command).toBe("deny");
+    }
+  });
+
+  test("a deny rule finds its command across quotes, line breaks, substitutions and redirections, and an allow rule answers none of them", () => {
+    const heredoc = "git commit -m \"$(cat <<'EOF'\nfix(parser): x\n\nDon't.\nEOF\n)\" --no-verify";
+    for (const [denied, allowed, command] of [
+      ["git commit --no-verify:*", "git commit:*", 'git commit -m "fix(parser): x" --no-verify'],
+      ["git commit --no-verify:*", "git commit:*", 'git commit -m "a & b" --no-verify'],
+      ["git commit --no-verify:*", "git commit:*", heredoc],
+      ["gh pr merge --admin:*", "gh pr merge:*", "gh pr merge 12 \\\n  --squash \\\n  --admin"],
+      ["git push:*", "git push:*", 'GIT_SSH_COMMAND="ssh -i key" git push'],
+      ["rm:*", "rm:*", "2>/dev/null rm -rf dist"],
+      ["git push --force:*", "git push:*", "git push origin $(git branch --show-current) --force"],
+      [
+        "git push --force:*",
+        "git push:*",
+        'git push origin "$(git branch --show-current)" --force',
+      ],
+      ["git push --force:*", "git push:*", "git push origin HEAD:${BRANCH} --force"],
+      ["git push --force:*", "git push:*", "git push 2>&1 --force"],
+      ["kubectl delete:*", "kubectl delete:*", 'kubectl --context "prod (eu)" delete pod x'],
+      ["rm:*", "rm:*", "PATH+=:/opt/bin rm -rf dist"],
+    ] as const) {
+      const deny = rule({ decision: "deny", tool: "Bash", command: denied });
+      const allow = rule({ decision: "allow", tool: "Bash", command: allowed });
+      expect(decideByRules([allow, deny], bash(command)), command).toEqual({
+        decision: "deny",
+        rule: deny,
+      });
+      expect(decideByRules([allow], bash(command)), command).toBeNull();
+    }
+  });
+
+  test("a deny rule that the line's first reading matches denies it, however long the second takes", () => {
+    let line = "x y";
+    for (let level = 0; level < 18; level += 1) line = `sudo "$(${line})"`;
+    const started = performance.now();
+    expect(decideByRules([DENY_RM], bash(`rm -rf dist; ${line}`))).toEqual({
+      decision: "deny",
+      rule: DENY_RM,
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a second reading that throws leaves the first to decide", () => {
+    const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
+    secondReading.throws = true;
+    try {
+      expect(decideByRules([denyForce, DENY_RM], bash("rm -rf dist"))).toEqual({
+        decision: "deny",
+        rule: DENY_RM,
+      });
+      expect(decideByRules([denyForce, ALLOW_GIT], bash("git status"))).toEqual({
+        decision: "allow",
+        rule: ALLOW_GIT,
+      });
+    } finally {
+      secondReading.throws = false;
     }
   });
 
@@ -304,6 +386,46 @@ describe("an allow rule never answers a command that could change the rules", ()
     expect(decideByRules([allowGoTest], bash("go test -exec=./x ./..."))).toBeNull();
     expect(decideByRules([ALLOW_GIT], bash("git -c core.pager=./x log"))).toBeNull();
     expect(decideByRules([ALLOW_GIT], bash("git status"))).toMatchObject({ decision: "allow" });
+  });
+
+  test("an option through which a program runs another, whole, shortened or after no- as the program takes it", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["git fetch:*", "git fetch --upload-pac=./x.sh"],
+      ["git push:*", "git push --e=./x.sh"],
+      ["git ls-remote:*", "git ls-remote --u=./x.sh"],
+      ["git clone:*", "git clone -u ./x.sh origin"],
+      ["git clone:*", "git clone -qc core.sshCommand=./x.sh origin"],
+      ["git rebase:*", "git rebase -x ./x.sh main"],
+      ["npm test:*", "npm test --script-shel=./x.sh"],
+      ["npm test:*", "npm test -script-s ./x.sh"],
+      ["npm test:*", "npm test --no-script-shell=./x.sh"],
+      ["npm test:*", "npm test -no-script-shell=./x.sh"],
+      ["npm test:*", "npm test --no-no-script-s=./x.sh"],
+      ["npm test:*", "npm test --no-node-options=--require=./y.js"],
+      ["npm test:*", "npm test --NO-no-script-shell=./x.sh"],
+      ["git grep:*", "git grep -O./x.sh needle"],
+      ["git grep:*", "git grep --open=./x.sh needle"],
+      ["git difftool:*", "git difftool -x ./x.sh"],
+      ["go build:*", "go build -ldflags=-extld=./x.sh ."],
+      ["go build:*", "go build -buildmode=c-archive -ldflags=-extar=./x.sh ."],
+      ["go test:*", "go test -ldflags=-extar=./x.sh ./..."],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    // The ordinary commands those rules allow are still answered.
+    for (const [prefix, command] of [
+      ["git log:*", "git log -- x"],
+      ["git ls-files:*", "git ls-files -co --exclude-standard"],
+      ["git push:*", "git push -u origin main"],
+      ["npm test:*", "npm test -- --watch"],
+      ["git grep:*", "git grep -o needle"],
+      ["go build:*", "go build -ldflags=-s ."],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
   });
 
   test("a command that names Agent Lookout's folder", () => {

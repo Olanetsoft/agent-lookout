@@ -112,11 +112,20 @@ import { gunzipSync } from "node:zlib";
  * past its limit, from 4.78 MB and 6.597 MB with Oh My Pi's approvals. They
  * added 8 KB, their code in the command and the documents the package ships.
  * The tarball, at 1.26 MB, is still under its 1.30 MB.
+ *
+ * Installed was raised from 6.70 MB to 6.80 MB, unpacked from 4.90 MB to 5.00
+ * MB, and the tarball from 1.30 MB to 1.35 MB, for the fixes of 0.2.33. The
+ * permission rules' second reading of a line, and the options an allow rule
+ * no longer answers, took installed past its limit, to 6.704 MB from 6.693 MB.
+ * With the fixes after them stacked on top, through `status` naming another
+ * computer, unpacked reached 4.91 MB, installed 6.73 MB, and the tarball
+ * 1.297 MB, 3 KB under its limit. From 0.2.32 they added 39 KB unpacked, their
+ * code in the command and the documents the package ships.
  */
 const LIMITS = {
-  tarball: 1_300_000,
-  unpacked: 4_900_000,
-  installed: 6_700_000,
+  tarball: 1_350_000,
+  unpacked: 5_000_000,
+  installed: 6_800_000,
 };
 
 /** Bytes as megabytes, as npm gives sizes. */
