@@ -937,12 +937,12 @@ function opening(end: string): string {
  * a `${ }`, the `)` that ends arithmetic or the `]` of `$[ ]`, as the bash a
  * Mac comes with finds it. An end that is escaped, quoted or inside
  * backticks does not count, nor a `}` inside another `${ }` or a `$( )` in
- * double quotes, nor a `)` or `]` that ends its own `(` or `[`. A `{` alone opens no other `${ }`, a `}` inside
- * a `$( )` outside double quotes ends one, a `)` inside a `${ }` ends
- * arithmetic, and a single quote in a `${ }` is one inside double quotes
- * too, as bash reads them. zsh reads each of these otherwise
- * (`zshPastPart`), and a line with one is read both ways. One left open runs
- * to the end of the line.
+ * double quotes, nor a `)` or `]` that ends its own `(` or `[`. A `{` alone
+ * opens no other `${ }`, a `}` inside a `$( )` outside double quotes ends
+ * one, a `)` inside a `${ }` ends arithmetic, and a single quote in a `${ }`
+ * is one inside double quotes too, as bash reads them. zsh reads each of
+ * these otherwise (`zshPastPart`), and a line with one is read both ways.
+ * One left open runs to the end of the line.
  */
 function pastPart(command: string, from: number, end: "}" | ")" | "]"): number {
   const parts: Part[] = [{ end, open: 0 }];
@@ -1023,11 +1023,11 @@ function caseAt(command: string, at: number, part: ZshPart): number {
 
 /**
  * `pastPart` as zsh finds the end of a `${ }`, or of arithmetic, `(( ))`,
- * `$(( ))` or `$[ ]`, whose `first` part says which. In arithmetic and inside double
- * quotes, a `${ }` there among them, a single quote and `$'` are plain
- * characters, and in arithmetic a double quote too. A `${ }` holds its own
- * `)`, and a `$( )` is passed over whole, with its quotes, its parentheses
- * and the patterns of a `case` in it.
+ * `$(( ))` or `$[ ]`, whose `first` part says which. In arithmetic and
+ * inside double quotes, a `${ }` there among them, a single quote and `$'`
+ * are plain characters, and in arithmetic a double quote too. A `${ }`
+ * holds its own `)`, and a `$( )` is passed over whole, with its quotes, its
+ * parentheses and the patterns of a `case` in it.
  */
 function zshPastPart(command: string, from: number, first: ZshPart): number {
   const parts: ZshPart[] = [first];
