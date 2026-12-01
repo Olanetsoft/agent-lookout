@@ -1,5 +1,3 @@
-import { env } from "node:process";
-
 import { expect, test, vi } from "vitest";
 
 import {
@@ -19,6 +17,13 @@ const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+/**
+ * The environment of the process the unit tests run in. They run in Node, but
+ * the dashboard's tests are checked as browser code, with no Node types.
+ */
+const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } })
+  .process.env;
 
 /**
  * Runs `run` with the process in this time zone, as when the computer moves
