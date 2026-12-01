@@ -85,7 +85,7 @@ function Asked({ ask, again }: { ask: PermissionAsk; again: boolean }) {
         </p>
       )}
       {!ask.allow && ask.denyOnly !== undefined && (
-        <p data-part='deny-only' className='mt-1.5 text-body text-ink-secondary wrap-anywhere'>
+        <p data-part='deny-only' className='mt-1.5 text-body text-ink-secondary'>
           {denyOnlyWords(ask.denyOnly)}
         </p>
       )}
