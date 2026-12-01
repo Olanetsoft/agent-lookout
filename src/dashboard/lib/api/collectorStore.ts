@@ -196,8 +196,23 @@ function parseEvents(data: unknown): SessionEvent[] {
  * for 0. The id finds another added in the same millisecond after it.
  */
 function eventsSince(since: number, after?: string): Promise<SessionEvent[]> {
-  const id = after === undefined ? "" : `&after=${encodeURIComponent(after)}`;
-  return getJson(`/api/events?since=${since}${id}`).then(parseEvents);
+  const id = after === undefined ? null : inAddress(after);
+  return getJson(`/api/events?since=${since}${id === null ? "" : `&after=${id}`}`).then(
+    parseEvents,
+  );
+}
+
+/**
+ * An id written for an address, or null for one that holds half a surrogate
+ * pair, which cannot be. Another computer's session id can hold one. Without
+ * the id, the collector answers by the time alone.
+ */
+function inAddress(id: string): string | null {
+  try {
+    return encodeURIComponent(id);
+  } catch {
+    return null;
+  }
 }
 
 function parseHistory(data: unknown): CollectorHistory {

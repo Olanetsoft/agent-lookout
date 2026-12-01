@@ -964,6 +964,27 @@ test("an event added in the same millisecond as the one held, after it was asked
   stop();
 });
 
+test("an event whose id cannot be written in an address is asked after by its time, and later polls go on", async () => {
+  const collector = fakeCollector();
+  // Half a surrogate pair, as another computer's session id can hold.
+  const half = { ...event(1, T0 - 4_000), id: "remote:devbox:claude-code:\ud800@1:appeared" };
+  collector.events = [half];
+  setApiHost(collector.host);
+  const store = createCollectorStore();
+  const stop = store.subscribe(() => {});
+  await settle();
+  expect(store.getState().events.map((e) => e.id)).toEqual([half.id]);
+
+  collector.events.push(event(2, T0 + 1_000));
+  collector.requests.length = 0;
+  await beat();
+
+  expect(eventRequests(collector)).toEqual([`/api/events?since=${T0 - 4_000}`]);
+  expect(store.getState().events.map((e) => e.id)).toEqual(["event-2", half.id]);
+  expect(store.getState().lastOkAt).toBe(T0 + POLL_INTERVAL_MS);
+  stop();
+});
+
 test("the event list keeps its identity when nothing new arrives", async () => {
   // Rows are keyed by id; an unchanged list must not be rebuilt on every beat.
   const collector = fakeCollector();
