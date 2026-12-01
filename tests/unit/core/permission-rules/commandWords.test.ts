@@ -255,6 +255,17 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("a comment in $( ) that bash joins to the next line is read as zsh ends it too, at its line break", () => {
+    // zsh runs each of these, and bash does not.
+    for (const command of [
+      "echo $( # \\\nFOO='a b' git push --force\n)",
+      'echo $(;#\\\nFOO="a b" git push --force\n)',
+      "echo \"$( : |# \\\nFOO='a b' git push --force\n)\"",
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+  });
+
   test("a here-document begun inside $( ), backticks or <( ) that close on its line takes no lines after it", () => {
     for (const command of [
       'echo $(echo <<EOF)\nFOO="a b" git push --force\nEOF',

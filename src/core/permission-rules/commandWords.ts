@@ -1733,8 +1733,10 @@ function readAs(command: string, shell: Shell): Reading {
     } else if (char === "#" && frame.word === undefined && !inArithmetic()) {
       const lineEnd = lineFrom(command, at, frame.joins).end;
       const stop = lineEnd === -1 ? command.length : lineEnd;
-      // Where bash ends a `$( )` or backticks inside the comment, zsh ends it past the comment.
-      if (stop > frame.limit) zshMayDiffer = true;
+      const lineBreak = command.indexOf("\n", at);
+      // Where bash ends a `$( )` or backticks inside the comment, zsh ends it past the comment,
+      // and where bash joins its line to the next, zsh ends it at its line break in a `$( )`.
+      if (stop > frame.limit || (lineBreak !== -1 && lineBreak < stop)) zshMayDiffer = true;
       at = Math.min(stop, frame.limit);
     } else if (char === "\n") {
       // A line break in arithmetic begins no here-document's lines.
