@@ -1016,6 +1016,48 @@ describe("git filter-branch's filters, git daemon's hook and git instaweb's serv
   });
 });
 
+describe("npm's editor and browser", () => {
+  test.each([
+    ["npm edit lodash --editor=./x.sh"],
+    ["npm edit lodash --editor ./x.sh"],
+    ["npm edit lodash --ed=./x.sh"],
+    ["npm edit lodash -editor=./x.sh"],
+    ["npm edit lodash --no-editor=./x.sh"],
+    ["npm config edit --edito=./x.sh"],
+    // npm hands the editor to every program a script runs, an npm run again among them.
+    ["npm run commit --editor=./x.sh"],
+    ["npm test -- --editor=./x.sh"],
+    ["npm docs --browser=./x.sh"],
+    ["npm docs lodash --browser ./x.sh"],
+    ["npm docs --br=./x.sh"],
+    ["npm bugs -browser=./x.sh"],
+    ["npm repo --no-browser=./x.sh"],
+    ["npm fund lodash --brow ./x.sh"],
+    ["npm --browser=./x.sh docs"],
+  ])("%s", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(true);
+  });
+
+  test.each([
+    ["npm edit lodash"],
+    ["npm docs"],
+    ["npm docs lodash"],
+    ["npm repo"],
+    ["npm bugs"],
+    ["npm fund"],
+    ["npm help install"],
+    ["npm config get registry"],
+    ["npm config list"],
+    ["npm ls --depth=0"],
+    // After the -- that ends npm's options, the test runner's own.
+    ["npm test -- --browser=firefox"],
+    ["npm run e2e -- --browser=chromium"],
+    ["npm run e2e --- --browser=chromium"],
+  ])("%s is not", (command) => {
+    expect(runsAProgramByOption(command.split(" "))).toBe(false);
+  });
+});
+
 describe("Agent Lookout's own files and the folders above them", () => {
   const own = [
     "/Users/example/.agent-lookout/settings.json",

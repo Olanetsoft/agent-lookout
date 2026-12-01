@@ -493,6 +493,31 @@ describe("an allow rule never answers a command that could change the rules", ()
     }
   });
 
+  test("npm's editor, and its browser before the -- that ends its options", () => {
+    const allow = (command: string) => rule({ decision: "allow", tool: "Bash", command });
+    for (const [prefix, command] of [
+      ["npm edit:*", "npm edit lodash --editor=./x.sh"],
+      ["npm edit:*", "npm edit lodash --ed ./x.sh"],
+      ["npm run:*", "npm run commit --editor=./x.sh"],
+      ["npm docs:*", "npm docs --browser=./x.sh"],
+      ["npm docs:*", "npm docs lodash --br ./x.sh"],
+      ["npm bugs:*", "npm bugs --no-browser=./x.sh"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toBeNull();
+    }
+    for (const [prefix, command] of [
+      ["npm edit:*", "npm edit lodash"],
+      ["npm docs:*", "npm docs lodash"],
+      ["npm bugs:*", "npm bugs"],
+      ["npm test:*", "npm test -- --browser=firefox"],
+      ["npm run:*", "npm run e2e -- --browser=chromium"],
+    ] as const) {
+      expect(decideByRules([allow(prefix)], bash(command)), command).toMatchObject({
+        decision: "allow",
+      });
+    }
+  });
+
   test("a command that names Agent Lookout's folder", () => {
     expect(
       decideByRules(

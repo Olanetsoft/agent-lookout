@@ -325,11 +325,14 @@ export function runsCodeBySubcommand(words: readonly string[]): boolean {
 /**
  * The options through which a program runs another program named in them:
  * `go test -exec=./x`, `go build -toolexec`, `npm test --script-shell=./x`,
- * `git -c core.pager=./x log`, `git push --exec=./x`,
- * `git grep --open-files-in-pager=./x`, `git difftool --extcmd=./x`. Written
- * without their dashes, as an option is found with one dash or two, and with
- * or without `=` and a value. Compared in their own capitals: git's `-C`,
- * which names a folder, is not its `-c`.
+ * `npm edit lodash --editor=./x`, `git -c core.pager=./x log`,
+ * `git push --exec=./x`, `git grep --open-files-in-pager=./x`,
+ * `git difftool --extcmd=./x`. Written without their dashes, as an option is
+ * found with one dash or two, and with or without `=` and a value. Compared
+ * in their own capitals: git's `-C`, which names a folder, is not its `-c`.
+ * npm's are read past the `--` after which it hands the words to a script:
+ * npm hands its options on to every program a script runs, the editor as
+ * `EDITOR`, and an npm that a script runs again reads them there.
  */
 export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string[]>> = {
   git: [
@@ -343,8 +346,22 @@ export const OPTIONS_THAT_RUN_A_PROGRAM: Readonly<Record<string, readonly string
     "upload-pack",
   ],
   go: ["exec", "toolexec", "vettool"],
-  npm: ["call", "node-options", "script-shell"],
+  npm: ["call", "editor", "node-options", "script-shell"],
 };
+
+/**
+ * The npm options that only npm itself reads, so they count until the word of
+ * two dashes or more that ends its options, after which `npm test --
+ * --browser=firefox` hands the option to the test runner: `--browser`, which
+ * `npm docs`, `bugs`, `repo`, `fund`, `help` and a login on the web hand to
+ * the shell as the program to open an address with. npm 8 to 11 read any text
+ * given to it as true, the system's own opener, and so does an npm that a
+ * script runs again.
+ */
+const NPM_OPTIONS_OF_ITS_OWN: readonly string[] = ["browser"];
+
+/** The word that ends npm's options: two dashes or more, and nothing else. */
+const NPM_END = /^-{2,}$/;
 
 /**
  * The `no-` npm takes before an option's name, any number of times and in
@@ -490,8 +507,9 @@ function sendEmailRunsAt(words: readonly string[], index: number): boolean {
 /**
  * Whether a command's words hold an option through which its program runs
  * another, whole or shortened as the program takes it, for npm after any
- * `no-` too (`NPM_NO`), but never the `--` that ends the options, whose name
- * is empty; for git send-email, as Perl reads its options
+ * `no-` too (`NPM_NO`) and, for one only npm reads, before the `--` that ends
+ * its options (`NPM_OPTIONS_OF_ITS_OWN`), but never that `--`, whose name is
+ * empty; for git send-email, as Perl reads its options
  * (`sendEmailRunsAt`); or, for go, a word that names a program its linker
  * runs (`GO_LINKER`). A git subcommand is found wherever its word is, in any
  * capitals, and in a program named for it, such as `git-clone`, which
@@ -503,7 +521,10 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   const named = programOf(first);
   const program = nameIn(named, Object.keys(OPTIONS_THAT_RUN_A_PROGRAM));
   if (program === undefined) return false;
-  let options = OPTIONS_THAT_RUN_A_PROGRAM[program] ?? [];
+  let options = [
+    ...(OPTIONS_THAT_RUN_A_PROGRAM[program] ?? []),
+    ...(program === "npm" ? NPM_OPTIONS_OF_ITS_OWN : []),
+  ];
   const shortened = TAKES_A_SHORTENED_OPTION[program];
   // What the git subcommands named so far bring: their letters, their long options and send-email's.
   let letters = "";
@@ -518,6 +539,9 @@ export function runsAProgramByOption(words: readonly string[]): boolean {
   reach(named.replace(/^git-/, ""));
   return rest.some((word, index) => {
     reach(word);
+    if (program === "npm" && NPM_END.test(word)) {
+      options = options.filter((option) => !NPM_OPTIONS_OF_ITS_OWN.includes(option));
+    }
     if (program === "go" && GO_LINKER.some((flag) => word.includes(flag))) return true;
     if (sendEmail && sendEmailRunsAt(rest, index)) return true;
     if (!word.startsWith("-")) return false;

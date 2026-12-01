@@ -422,6 +422,9 @@ describe("allow rules that could change the rules are refused when written", () 
     expect(
       ruleProblem({ decision: "allow", tool: "Bash", command: "git send-email --to-cmd=./x.sh:*" }),
     ).toMatch(/runs another program/);
+    expect(
+      ruleProblem({ decision: "allow", tool: "Bash", command: "npm edit lodash --editor=./x.sh" }),
+    ).toMatch(/runs another program/);
     expect(ruleProblem({ decision: "allow", tool: "Bash", command: "git push -u:*" })).toBeNull();
     expect(
       ruleProblem({
