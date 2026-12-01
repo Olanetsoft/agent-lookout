@@ -2268,9 +2268,13 @@ test.each(["Not now", "Turn on"])(
   async (button) => {
     notificationsFor(false);
     const sent: string[] = [];
+    // The paths asked with keepalive, as a change of the setting is told to the app.
+    // The page's reads of the running version go to /api/health too, without it.
+    const outliving: string[] = [];
     setApiHost(async (path, init) => {
       const body = typeof init?.body === "string" ? init.body : "";
       sent.push(`${path} ${JSON.stringify([...new Headers(init?.headers)])} ${body}`);
+      if (init?.keepalive === true) outliving.push(path);
       return path === "/api/waits"
         ? new Response(JSON.stringify(quietWaits(Date.now())))
         : new Response("{}");
@@ -2285,11 +2289,11 @@ test.each(["Not now", "Turn on"])(
     } else {
       expect(localStorage.getItem(NOTIFICATIONS_STORAGE_KEY)).toBe("on");
       // The app is told the setting changed, as from the card.
-      await vi.waitFor(() =>
-        expect(sent.some((each) => each.startsWith("/api/health"))).toBe(true),
-      );
+      await vi.waitFor(() => expect(outliving).toContain("/api/health"));
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
+    // Not now leaves the setting as it was, so there is nothing to tell.
+    if (button === "Not now") expect(outliving).toEqual([]);
 
     for (const word of ["notNow", "stopped", NOTIFICATION_ASK_STORAGE_KEY]) {
       expect(sent.filter((each) => each.includes(word))).toEqual([]);
