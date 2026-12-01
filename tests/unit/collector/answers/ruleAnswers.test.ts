@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
+import { answeredEvent } from "@collector/answers/answerRoute";
 import { createRuleAnswers, ruleAnsweredEvent } from "@collector/answers/ruleAnswers";
 import { shownAsk } from "@collector/answers/shownAsk";
 import { MAX_RULE_ANSWERS } from "@core/api";
@@ -19,7 +20,10 @@ const ALLOW_TESTS: PermissionRule = {
 const ASK_ALL: PermissionRule = { id: "bbbbbbbbbbbb", decision: "ask", tool: "*" };
 const DENY_FETCH: PermissionRule = { id: "cccccccccccc", decision: "deny", tool: "WebFetch" };
 
-function over(rules: PermissionRule[], ownPaths: string[] = []) {
+/** An answer's event id: the session, the time, and a count of the answers given. */
+const answeredId = (at: number) => expect.stringMatching(new RegExp(`^${ID}@${at}:answered:\\d+$`));
+
+function over(rules: PermissionRule[], ownPaths: string[] = [], tick = 1) {
   const events: SessionEvent[] = [];
   let at = T0;
   const snapshot: SessionsSnapshot = {
@@ -33,7 +37,7 @@ function over(rules: PermissionRule[], ownPaths: string[] = []) {
     ownPaths,
     poller,
     events: { add: (added) => events.push(...added) },
-    now: () => (at += 1),
+    now: () => (at += tick),
   });
   return { answers, events, poller };
 }
@@ -126,7 +130,7 @@ describe("what is recorded of an answer", () => {
     answers.answered(asked, { decision: "allow", rule: ALLOW_TESTS });
     expect(events).toEqual([
       {
-        id: `${ID}@${T0 + 1}:answered`,
+        id: answeredId(T0 + 1),
         at: T0 + 1,
         sessionId: ID,
         sessionName: "checkout-flow",
@@ -141,6 +145,7 @@ describe("what is recorded of an answer", () => {
     ]);
     expect(answers.recent()).toEqual([
       {
+        id: events[0]?.id,
         at: T0 + 1,
         sessionId: ID,
         sessionName: "checkout-flow",
@@ -165,6 +170,25 @@ describe("what is recorded of an answer", () => {
     expect(recent).toHaveLength(MAX_RULE_ANSWERS);
     expect(recent[0]?.at).toBe(T0 + MAX_RULE_ANSWERS + 5);
     expect(recent.at(-1)?.at).toBe(T0 + 6);
+  });
+
+  test("answers given in one millisecond, as to parallel requests of one session, each have an id of their own, in the log and the list", () => {
+    const { answers, events } = over([ALLOW_TESTS, DENY_FETCH], [], 0);
+    answers.answered(request("Bash", { command: "npm test" }), {
+      decision: "allow",
+      rule: ALLOW_TESTS,
+    });
+    answers.answered(request("WebFetch", { url: "https://example.com" }), {
+      decision: "deny",
+      rule: DENY_FETCH,
+    });
+    const pressed = answeredEvent(makeSession({ id: ID, status: "needs-you" }), "allow", T0);
+    const ids = [...events.map((event) => event.id), pressed.id];
+    for (const id of ids) expect(id).toEqual(answeredId(T0));
+    expect(new Set(ids).size).toBe(3);
+    expect(answers.recent().map((answer) => answer.id)).toEqual(
+      events.map((event) => event.id).reverse(),
+    );
   });
 
   test("a session the snapshot no longer lists is named by its id", () => {

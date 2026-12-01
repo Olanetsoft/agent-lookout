@@ -6,7 +6,7 @@ import type {
   WaitsResponse,
 } from "@core/api";
 import { historyPointFor } from "@core/history";
-import { diffSessions } from "@core/sessions/diff";
+import { answeredEventId, diffSessions } from "@core/sessions/diff";
 import type {
   AnswerDecision,
   AnsweringStatus,
@@ -317,7 +317,8 @@ export function createFeed(t0: number): Feed {
     return [
       ...moved,
       {
-        id: `${id}@${at(answer)}:answered`,
+        // The tour's one answer, counted as the collector counts its answers.
+        id: answeredEventId(id, at(answer), 1),
         at: at(answer),
         sessionId: id,
         sessionName: waiting.name,

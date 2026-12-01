@@ -492,7 +492,7 @@ export function PermissionRulesCard({ answering = null, now: given }: Permission
               className='thin-scroll flex max-h-60 flex-col overflow-y-auto rounded-bar pr-1'
             >
               {answers.map((answer) => (
-                <AnswerRow key={`${answer.sessionId}@${answer.at}`} answer={answer} now={now} />
+                <AnswerRow key={answer.id} answer={answer} now={now} />
               ))}
             </ol>
           )}

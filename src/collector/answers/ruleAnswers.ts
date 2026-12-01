@@ -1,6 +1,7 @@
 import { MAX_RULE_ANSWERS, type RuleAnswer } from "../../core/api.ts";
 import type { PermissionRule } from "../../core/permission-rules/permissionRules.ts";
 import { decideByRules, type RuleVerdict } from "../../core/permission-rules/ruleDecision.ts";
+import { answeredEventId } from "../../core/sessions/diff.ts";
 import type { AnswerDecision, Session, SessionEvent } from "../../core/sessions/session.ts";
 import type { EventStore } from "../eventStore.ts";
 import type { Poller } from "../poller.ts";
@@ -47,6 +48,19 @@ export interface RuleAnswersOptions {
   now?: () => number;
 }
 
+/** How many answers were given since Agent Lookout started, by a press or by a rule. */
+let answersGiven = 0;
+
+/**
+ * The id of a new answer's event, unlike that of any other answer since
+ * Agent Lookout started, also one given to the same session in the same
+ * millisecond. Never a request's id.
+ */
+export function newAnswerId(sessionId: string, at: number): string {
+  answersGiven += 1;
+  return answeredEventId(sessionId, at, answersGiven);
+}
+
 /** The event that says a rule answered a request: the tool and the rule, and nothing of what was asked. */
 export function ruleAnsweredEvent(
   session: Pick<Session, "id" | "name" | "status"> | null,
@@ -57,7 +71,7 @@ export function ruleAnsweredEvent(
 ): SessionEvent {
   const { rule } = verdict;
   return {
-    id: `${sessionId}@${at}:answered`,
+    id: newAnswerId(sessionId, at),
     at,
     sessionId,
     sessionName: session?.name ?? sessionId,
@@ -107,6 +121,7 @@ export function createRuleAnswers(options: RuleAnswersOptions): RuleAnswers {
       const { id: _id, ...rule } = verdict.rule;
       recent = [
         {
+          id: event.id,
           at,
           sessionId,
           sessionName: event.sessionName,

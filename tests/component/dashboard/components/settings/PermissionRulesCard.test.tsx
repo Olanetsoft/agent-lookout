@@ -7,6 +7,7 @@ import type { PermissionRule } from "@core/permission-rules/permissionRules";
 import { applyRulesChange, rulesChangeIn } from "@core/permission-rules/rulesChange";
 import { DEFAULT_TIME_RULES } from "@core/time-rules/timeRules";
 import { PermissionRulesCard } from "@dashboard/components/settings/PermissionRulesCard";
+import { PERMISSION_RULES_REFRESH_MS } from "@dashboard/hooks/settings/usePermissionRules";
 import { setApiHost } from "@dashboard/lib/api/apiHost";
 import { holdKey, middleOf, pressAt } from "@tests/support/browser/browser";
 import { rgbOf, warmPaint } from "@tests/support/browser/colours";
@@ -28,6 +29,7 @@ const ALLOW_TESTS: PermissionRule = {
 const ASK_ALL: PermissionRule = { id: "cccccccccccc", decision: "ask", tool: "*" };
 
 const ANSWER: RuleAnswer = {
+  id: `claude-code:00000000-0000-4000-8000-000000000001@${NOW - 60_000}:answered:1`,
   at: NOW - 60_000,
   sessionId: "claude-code:00000000-0000-4000-8000-000000000001",
   sessionName: "checkout-flow",
@@ -408,6 +410,7 @@ test("the recent automatic answers say the session, the time, what was done and 
     ANSWER,
     {
       ...ANSWER,
+      id: `${ANSWER.id}0`,
       at: NOW - 30_000,
       tool: "Write",
       decision: "deny",
@@ -428,6 +431,34 @@ test("the recent automatic answers say the session, the time, what was done and 
   expect(list.element().getAttribute("tabindex")).toBe("0");
   expect(list.element().classList).toContain("thin-scroll");
   expect(card().element().textContent).toMatch(/since \d\d:\d\d/);
+});
+
+test("each answer is one row, also two a rule gave one session in the same millisecond, as the list grows", async () => {
+  // The card reads the answers again on its own timer, which the test runs.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const answer = (count: number, tool: string): RuleAnswer => ({
+    ...ANSWER,
+    id: `${ANSWER.id.slice(0, -1)}${count}`,
+    tool,
+  });
+  answers = [answer(2, "Read"), answer(1, "Grep")];
+  await shown();
+  const list = card().getByRole("list", { name: "Recent automatic answers, newest first" });
+  const lines = () =>
+    [...list.element().querySelectorAll("[data-part='rule-answer']")].map((row) => row.textContent);
+  await expect.poll(lines).toHaveLength(2);
+
+  answers = [{ ...answer(3, "Glob"), at: ANSWER.at + 1_000 }, ...answers];
+  vi.advanceTimersByTime(PERMISSION_RULES_REFRESH_MS);
+  await expect.poll(lines).toHaveLength(3);
+  expect(lines().map((line) => /Allowed (\w+)/.exec(line ?? "")?.[1])).toEqual([
+    "Glob",
+    "Read",
+    "Grep",
+  ]);
 });
 
 test("before the app has answered the card says nothing, and when it cannot be read it says so", async () => {

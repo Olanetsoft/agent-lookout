@@ -815,6 +815,9 @@ describe("a wait whose request was answered is over at once, on every channel", 
     await server.movesOn();
     expect(server.notifier.shown).toEqual([]);
     expect((await server.waits()).today.waits).toBe(0);
+    // Each answer is an event of its own, also two given in the same millisecond.
+    const answered = (await server.events()).filter((event) => event.kind === "answered");
+    expect(new Set(answered.map((event) => event.id)).size).toBe(3);
   });
 
   test("a prompt let go for a newer one that a rule answers is still told of, on every channel", async () => {

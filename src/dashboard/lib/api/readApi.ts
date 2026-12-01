@@ -100,15 +100,18 @@ function oneOf<T extends string>(allowed: readonly T[], value: unknown): T | nul
   return allowed.includes(value as T) ? (value as T) : null;
 }
 
-/** Reads each item, leaves out the ones that cannot be read, and keeps the first of any id. */
+/**
+ * Reads each item, with its place in the list, leaves out the ones that cannot
+ * be read, and keeps the first of any id.
+ */
 function readList<T extends { id: string }>(
   values: readonly unknown[],
-  read: (value: unknown) => T | null,
+  read: (value: unknown, place: number) => T | null,
 ): T[] {
   const seen = new Set<string>();
   const items: T[] = [];
-  for (const value of values) {
-    const item = read(value);
+  for (const [place, value] of values.entries()) {
+    const item = read(value, place);
     if (!item || seen.has(item.id)) continue;
     seen.add(item.id);
     items.push(item);
@@ -948,24 +951,30 @@ export function readSettings(data: unknown): SettingsResponse | null {
     permissionRulesProblem: permissions.ok
       ? text(data.permissionRulesProblem)
       : "The permission rules Agent Lookout sent could not be read.",
-    ruleAnswers: answers
-      .slice(0, MAX_RULE_ANSWERS)
-      .map(readRuleAnswer)
-      .filter((answer): answer is RuleAnswer => answer !== null),
+    ruleAnswers: readList(answers.slice(0, MAX_RULE_ANSWERS), readRuleAnswer),
     ruleAnswersSince: number(data.ruleAnswersSince),
   };
 }
 
-/** One request a rule answered, or null when it cannot be read whole. */
-export function readRuleAnswer(value: unknown): RuleAnswer | null {
+/**
+ * One request a rule answered, or null when it cannot be read whole. Agent
+ * Lookout 0.2.32 and earlier sent no id, as a page left open while an older
+ * version was started again can be sent, so such an answer is given one from
+ * its place in the list, and its row is still drawn.
+ */
+export function readRuleAnswer(value: unknown, place = 0): RuleAnswer | null {
   if (!isRecord(value)) return null;
   const at = number(value.at);
   const sessionId = text(value.sessionId);
+  const id =
+    text(value.id) ??
+    (sessionId && at !== null ? `${sessionId}@${at}:answered:${place}:sent-without-id` : null);
   const tool = nameText(value.tool);
   const decision = oneOf(ANSWER_DECISIONS, value.decision);
   const rule = ruleWordsIn(value.rule);
-  if (at === null || !sessionId || !tool || !decision || !rule.ok) return null;
+  if (!id || at === null || !sessionId || !tool || !decision || !rule.ok) return null;
   return {
+    id,
     at,
     sessionId,
     sessionName: text(value.sessionName) ?? sessionId,

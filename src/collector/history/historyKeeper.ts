@@ -223,6 +223,18 @@ function newest<T>(list: T[], limit: number): T[] {
   return list.length > limit ? list.slice(list.length - Math.max(0, limit)) : list;
 }
 
+/**
+ * An answer read back, under an id no event read before it has: its own, else
+ * its own with a count after it. Up to 0.2.32, two answers given to one
+ * session in the same millisecond had one id.
+ */
+function withIdOfItsOwn(event: SessionEvent, taken: ReadonlyMap<string, unknown>): SessionEvent {
+  if (!taken.has(event.id)) return event;
+  let count = 2;
+  while (taken.has(`${event.id}:${count}`)) count += 1;
+  return { ...event, id: `${event.id}:${count}` };
+}
+
 export function createHistoryKeeper(options: HistoryKeeperOptions): HistoryKeeper {
   const { dir, folder } = options;
   const fs = options.fs ?? nodeHistoryFs;
@@ -341,6 +353,8 @@ export function createHistoryKeeper(options: HistoryKeeperOptions): HistoryKeepe
     const found = new Map<string, Known>();
     const notFiles = new Set<string>();
     const events = new Map<string, SessionEvent>();
+    /** Each answer's line: one written twice is one answer, and two that share an id are two. */
+    const answerLines = new Set<string>();
     const points: HistoryPoint[] = [];
     const marks = new Map<string, WaitMark>();
     const starts: number[] = [];
@@ -378,8 +392,15 @@ export function createHistoryKeeper(options: HistoryKeeperOptions): HistoryKeepe
         // A line written twice is one mark, where it was first.
         const mark = (held: WaitMark) => marks.set(encodeRecord(record), held);
         if (record.kind === "event") {
-          events.set(record.event.id, record.event);
-          if (isWaitEvent(record.event)) mark(record.event);
+          const { event } = record;
+          const line = event.kind === "answered" ? encodeRecord(record) : null;
+          if (line === null) events.set(event.id, event);
+          else if (!answerLines.has(line)) {
+            answerLines.add(line);
+            const own = withIdOfItsOwn(event, events);
+            events.set(own.id, own);
+          }
+          if (isWaitEvent(event)) mark(event);
         } else if (record.kind === "point") points.push(record.point);
         else if (record.kind === "sighting") mark(record.sighting);
         else if (record.kind === "start") {

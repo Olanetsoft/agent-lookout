@@ -179,7 +179,7 @@ describe("POST /api/permission/answer", () => {
     expect(asks.answer).toHaveBeenCalledWith(ID, REQUEST_ID, "allow");
     expect(added).toEqual([
       {
-        id: `${ID}@1700000000000:answered`,
+        id: expect.stringMatching(new RegExp(`^${ID}@1700000000000:answered:\\d+$`)),
         at: 1_700_000_000_000,
         sessionId: ID,
         sessionName: "checkout-flow",
@@ -297,6 +297,8 @@ test("the event holds the decision and nothing of what was asked", () => {
   );
   expect(JSON.stringify(event)).not.toContain("npm test");
   expect(event).toMatchObject({ kind: "answered", decision: "deny", by: "agent-lookout" });
+  // Another answer to the session in the same millisecond is another event.
+  expect(answeredEvent(waiting(), "allow", 1_700_000_000_000).id).not.toBe(event.id);
 });
 
 describe("the one path an answer takes, from the page or from the Mac app", () => {
