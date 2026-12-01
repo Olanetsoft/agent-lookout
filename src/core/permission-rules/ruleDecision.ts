@@ -96,20 +96,36 @@ function toolMatches(rule: PermissionRule, request: RuleRequest): boolean {
   return isServerName(rule.tool) && request.tool.startsWith(`${rule.tool}${MCP_SEPARATOR}`);
 }
 
+/** The commands of the request's command, one reading of it, made at most once. */
+type Reading = () => string[][];
+
+/**
+ * The commands of a line read as the shell reads it, or none when that
+ * reading cannot be made: the first reading then decides alone.
+ */
+function shellReading(command: string): string[][] {
+  try {
+    return shellCommandWords(command);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Whether a deny or an ask rule takes the request: loosely, by the words of
- * any command in it, as `commands` gives them for the request's command.
+ * any command in it, of the first reading and, only when that has none, of
+ * the second.
  */
 function holdsBack(
   rule: PermissionRule,
   request: RuleRequest,
-  commands: (command: string) => string[][],
+  readings: readonly Reading[],
 ): boolean {
   if (!toolMatches(rule, request)) return false;
   if (rule.command === undefined) return true;
   if (request.tool !== COMMAND_TOOL || request.command === undefined) return false;
   const wanted = ruleCommandOf(rule.command);
-  return commands(request.command).some((words) => looselyMatches(wanted, words));
+  return readings.some((read) => read().some((words) => looselyMatches(wanted, words)));
 }
 
 /**
@@ -150,16 +166,20 @@ export function decideByRules(
   rules: readonly PermissionRule[],
   request: RuleRequest,
 ): RuleVerdict | null {
-  // The commands of both readings of the line, read once for all the rules:
-  // a command found by either is held back.
-  let read: string[][] | undefined;
-  const commands = (command: string) =>
-    (read ??= [...looseCommandWords(command), ...shellCommandWords(command)]);
+  // The two readings of the line, each made once for all the rules and the
+  // second only when a rule needs it: a command found by either is held back.
+  const command = request.command ?? "";
+  let first: string[][] | undefined;
+  let second: string[][] | undefined;
+  const readings: Reading[] = [
+    () => (first ??= looseCommandWords(command)),
+    () => (second ??= shellReading(command)),
+  ];
   for (const decision of ORDER) {
     const rule = rules.find(
       (candidate) =>
         candidate.decision === decision &&
-        (decision === "allow" ? lets(candidate, request) : holdsBack(candidate, request, commands)),
+        (decision === "allow" ? lets(candidate, request) : holdsBack(candidate, request, readings)),
     );
     // Last, and once for all the rules, since it reads every path of the command.
     if (rule !== undefined && (decision !== "allow" || mayBeLet(request)))

@@ -681,11 +681,23 @@ const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
 /** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
 const MOST_READINGS_INSIDE = 8;
 
+/**
+ * What a `$( )`, `<( )` or backticks the second reading has read stands for
+ * in a word it reads again as a line: the shell's empty substitution. Read
+ * again, the commands inside would be read once more at each level, which
+ * takes twice as long for each one inside another.
+ */
+const READ_ALREADY = "$()";
+
 /** A command being read: the line's own, or one inside `$( )`, `<( )` or backticks. */
 interface Frame {
   words: string[];
+  /** Each of its words as it is read again, after a program that runs another. */
+  again: string[];
   /** The word being read, once one has begun. */
   word: string | undefined;
+  /** The word being read as it is read again, with `READ_ALREADY` for each substitution in it. */
+  wordAgain: string;
   /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
   next: "word" | "target" | "here" | "here-tabs";
   /** What ends it: `)`, a backtick, or nothing for the line's own. */
@@ -699,7 +711,17 @@ interface Frame {
 }
 
 function frameAt(end: string, from: number): Frame {
-  return { words: [], word: undefined, next: "word", end, open: 0, from, quoted: false };
+  return {
+    words: [],
+    again: [],
+    word: undefined,
+    wordAgain: "",
+    next: "word",
+    end,
+    open: 0,
+    from,
+    quoted: false,
+  };
 }
 
 /**
@@ -714,7 +736,9 @@ function frameAt(end: string, from: number): Frame {
  * runs to the end; and the variables set before a command, `FOO="a b"`,
  * `PATH+=…` and `A[1]=…`, a `!`, a word that begins a clause and a group's
  * braces are passed over. A word with a space in it, after a program that
- * runs another, as in `bash -c '…'`, is read as a line of its own too.
+ * runs another, as in `bash -c '…'`, is read as a line of its own too, with
+ * the substitutions in it already read left out (`READ_ALREADY`), up to
+ * `MOST_READINGS_INSIDE` such words one inside another.
  */
 export function shellCommandWords(command: string): string[][] {
   return readAsTheShell(command, 0);
@@ -729,22 +753,36 @@ function readAsTheShell(command: string, inside: number): string[][] {
   let frame = frames[0] as Frame;
   let at = 0;
 
-  const add = (text: string) => {
+  const add = (text: string, again = text) => {
     frame.word = (frame.word ?? "") + text;
+    frame.wordAgain += again;
+  };
+  const dropWord = () => {
+    frame.word = undefined;
+    frame.wordAgain = "";
   };
   const endWord = () => {
-    const { word, next } = frame;
+    const { word, wordAgain, next } = frame;
     if (word === undefined) return;
-    frame.word = undefined;
+    dropWord();
     frame.next = "word";
-    if (next === "word") frame.words.push(word);
-    else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
+    if (next === "word") {
+      frame.words.push(word);
+      frame.again.push(wordAgain);
+    } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs" });
   };
   const endCommand = () => {
     endWord();
     frame.next = "word";
-    const words = frame.words.filter((word) => word !== "");
+    const words: string[] = [];
+    const again: string[] = [];
+    for (const [index, word] of frame.words.entries()) {
+      if (word === "") continue;
+      words.push(word);
+      again.push(frame.again[index] ?? word);
+    }
     frame.words = [];
+    frame.again = [];
     let first = 0;
     for (;;) {
       const word = words[first];
@@ -755,7 +793,7 @@ function readAsTheShell(command: string, inside: number): string[][] {
     const found = words.slice(first);
     commands.push(found);
     if (runsAnotherCommand(found[0] as string)) {
-      runLines.push(...found.slice(1).filter((word) => /\s/u.test(word)));
+      for (const word of again.slice(first + 1)) if (/\s/u.test(word)) runLines.push(word);
     }
   };
   const open = (end: string) => {
@@ -768,7 +806,7 @@ function readAsTheShell(command: string, inside: number): string[][] {
     const { from } = frame;
     frames.pop();
     frame = frames.at(-1) as Frame;
-    add(command.slice(from, to));
+    add(command.slice(from, to), READ_ALREADY);
   };
   /** Adds a `${ }` to the word whole, and goes past it. */
   const braced = () => {
@@ -887,7 +925,7 @@ function readAsTheShell(command: string, inside: number): string[][] {
       at += 2;
     } else if (char === "<" || char === ">" || char === "&") {
       // A redirection: a number before it is its own, and its target is no word of the command.
-      if (frame.word !== undefined && /^\d+$/.test(frame.word)) frame.word = undefined;
+      if (frame.word !== undefined && /^\d+$/.test(frame.word)) dropWord();
       endWord();
       if (command.startsWith("<<<", at)) {
         frame.next = "target";
@@ -913,7 +951,9 @@ function readAsTheShell(command: string, inside: number): string[][] {
   while (frames.length > 1) close(command.length);
   endCommand();
   if (inside < MOST_READINGS_INSIDE) {
-    for (const line of runLines) commands.push(...readAsTheShell(line, inside + 1));
+    for (const line of runLines) {
+      for (const found of readAsTheShell(line, inside + 1)) commands.push(found);
+    }
   }
   return commands;
 }

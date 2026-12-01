@@ -1,7 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type { PermissionRule, RuleWords } from "@core/permission-rules/permissionRules";
 import { decideByRules, type RuleRequest } from "@core/permission-rules/ruleDecision";
+
+// The second reading as it is, unless a test makes it throw.
+const secondReading = vi.hoisted(() => ({ throws: false }));
+vi.mock("@core/permission-rules/commandWords", async (importOriginal) => {
+  const words = await importOriginal<typeof import("@core/permission-rules/commandWords")>();
+  return {
+    ...words,
+    shellCommandWords: (command: string) => {
+      if (secondReading.throws) throw new RangeError("Maximum call stack size exceeded");
+      return words.shellCommandWords(command);
+    },
+  };
+});
 
 let ids = 0;
 const rule = (words: RuleWords): PermissionRule => ({ id: `r${(ids += 1)}`, ...words });
@@ -234,6 +247,34 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
         rule: deny,
       });
       expect(decideByRules([allow], bash(command)), command).toBeNull();
+    }
+  });
+
+  test("a deny rule that the line's first reading matches denies it, however long the second takes", () => {
+    let line = "x y";
+    for (let level = 0; level < 18; level += 1) line = `sudo "$(${line})"`;
+    const started = performance.now();
+    expect(decideByRules([DENY_RM], bash(`rm -rf dist; ${line}`))).toEqual({
+      decision: "deny",
+      rule: DENY_RM,
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a second reading that throws leaves the first to decide", () => {
+    const denyForce = rule({ decision: "deny", tool: "Bash", command: "git push --force:*" });
+    secondReading.throws = true;
+    try {
+      expect(decideByRules([denyForce, DENY_RM], bash("rm -rf dist"))).toEqual({
+        decision: "deny",
+        rule: DENY_RM,
+      });
+      expect(decideByRules([denyForce, ALLOW_GIT], bash("git status"))).toEqual({
+        decision: "allow",
+        rule: ALLOW_GIT,
+      });
+    } finally {
+      secondReading.throws = false;
     }
   });
 

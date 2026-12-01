@@ -251,6 +251,14 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("a substitution read already stands as $() in a word read again as a line", () => {
+    expect(shellCommandWords('sudo "rm -rf $(pwd)/dist"')).toEqual([
+      ["pwd"],
+      ["sudo", "rm -rf $(pwd)/dist"],
+      ["rm", "-rf", "$()/dist"],
+    ]);
+  });
+
   test("a quoted word after a program that runs another is read as a line too", () => {
     expect(shellCommandWords(`bash -c 'git commit -m "fix(x)" --no-verify'`)).toContainEqual([
       "git",
@@ -365,6 +373,21 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     const started = performance.now();
     expect(matches("git push --force:*", command)).toBe(false);
     expect(matches("git push:*", command)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("substitutions inside one another, each after a program that runs another, are read in good time", () => {
+    const nested = (levels: number) => {
+      let line = "x y";
+      for (let level = 0; level < levels; level += 1) line = `sudo "$(${line})"`;
+      return line;
+    };
+    const unit = `${nested(16)}; `;
+    const wide = unit.repeat(Math.floor(4_000 / unit.length));
+    const started = performance.now();
+    expect(shellCommandWords(nested(18))).toHaveLength(19);
+    expect(matches("rm:*", `rm -rf dist; ${nested(18)}`)).toBe(true);
+    expect(matches("git push --force:*", wide)).toBe(false);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
