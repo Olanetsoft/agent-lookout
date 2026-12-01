@@ -318,6 +318,27 @@ describe("every command in a line, read a second time as the shell reads it", ()
     }
   });
 
+  test("after time or time -p, where bash takes it as its own word, an array's subscript is read to its ]", () => {
+    for (const command of [
+      'time a[1<<2]=7\nFOO="a b" git push --force',
+      'time -p a[1<<2]=7\nFOO="a b" git push --force',
+      '{ time a[1<<2]=7; }\nFOO="a b" git push --force',
+      'true && time a[1<<2]=7\nFOO="a b" git push --force',
+      'if :; then time ! a[1<<2]=7; fi\nFOO="a b" git push --force',
+      'time x=1 a[1<<2]=7\nFOO="a b" git push --force',
+    ]) {
+      expect(shellCommandWords(command), command).toContainEqual(["git", "push", "--force"]);
+    }
+    // After a variable set, a | or another time, time is a program's name, and [ a plain character.
+    for (const [command, words] of [
+      ["x=1 time a[1<<2]=7\ngit push\n2]=7\ngit status", [["time", "a[1"]]],
+      ["true | time a[1<<2]=7\ngit push\n2]=7\ngit status", [["true"], ["time", "a[1"]]],
+      ["time time a[1<<2]=7\ngit push\n2]=7\ngit status", [["time", "time", "a[1"]]],
+    ] as const) {
+      expect(shellCommandWords(command), command).toEqual([...words, ["git", "status"]]);
+    }
+  });
+
   test("arithmetic that zsh ends past a ) in ${ } or $( ), or a case pattern there, is read as arithmetic too", () => {
     for (const command of [
       'x=1; (( y = ${x%)} << 2 ))\nFOO="a b" git push --force',

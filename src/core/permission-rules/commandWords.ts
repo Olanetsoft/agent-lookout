@@ -869,6 +869,14 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The words passed over before a command in the second reading: those of the first, and a group's braces. */
 const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
 
+/**
+ * The shell's words after which bash 3.2 takes a `time` as its own word,
+ * which times the command after it, as it does at the start of a command
+ * after `;`, `&`, `&&`, `||`, `(` or a line break. After `|`, `!`, `if`,
+ * `while` or a variable set, `time` is the name of a program.
+ */
+const WORDS_BEFORE_TIME: readonly string[] = ["{", "do", "then", "else"];
+
 /** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
 const MOST_READINGS_INSIDE = 8;
 
@@ -909,6 +917,8 @@ interface Frame {
   limit: number;
   /** Whether the command being read has had a redirection, after which bash reads no array's subscript. */
   redirected: boolean;
+  /** Whether a `time` that begins the command being read is the shell's own word (`WORDS_BEFORE_TIME`). */
+  timeWord: boolean;
 }
 
 function frameAt(end: string, from: number, closeAt: number, limit: number): Frame {
@@ -927,6 +937,7 @@ function frameAt(end: string, from: number, closeAt: number, limit: number): Fra
     closeAt,
     limit,
     redirected: false,
+    timeWord: true,
   };
 }
 
@@ -1192,10 +1203,12 @@ function readAs(command: string, shell: Shell): Reading {
       frame.again.push(wordAgain);
     } else if (next !== "target") heres.push({ end: word, tabs: next === "here-tabs", frame });
   };
-  const endCommand = () => {
+  /** Ends the command being read, and says whether a `time` that begins the next is the shell's own word. */
+  const endCommand = (timeWord = false) => {
     endWord();
     frame.next = "word";
     frame.redirected = false;
+    frame.timeWord = timeWord;
     const words: string[] = [];
     const again: string[] = [];
     for (const [index, word] of frame.words.entries()) {
@@ -1280,21 +1293,27 @@ function readAs(command: string, shell: Shell): Reading {
   /**
    * Whether a `[` at `at` begins an array's subscript, as in `A[1<<2]=7`,
    * which bash reads to its `]` as part of the word: after a name, where a
-   * variable can be set, outside arithmetic and before any redirection. zsh
-   * reads the line otherwise.
+   * variable can be set, after the shell's `time` or `time -p` too, outside
+   * arithmetic and before any redirection. zsh reads the line otherwise.
    */
   const beginsSubscript = () => {
-    const { word } = frame;
-    if (shell !== "bash" || word === undefined || frame.next !== "word" || inArithmetic()) {
-      return false;
-    }
-    if (frame.redirected) return false;
+    const { word, redirected } = frame;
+    if (shell !== "bash" || word === undefined || frame.next !== "word" || redirected) return false;
+    if (inArithmetic()) return false;
     const start = at - word.length;
     if (!NAME.test(word) || command.slice(start, at) !== word) return false;
     if (start > 0 && !WORD_END.test(command[start - 1] as string)) return false;
-    return frame.words.every(
-      (before) => SETTING.test(before) || WORDS_BEFORE_A_COMMAND.includes(before),
-    );
+    // Before it, only variables set, the shell's words that begin a command, and its `time` or `time -p`.
+    let timeWord = frame.timeWord;
+    let afterTime = false;
+    for (const before of frame.words) {
+      if (before === "time" && timeWord) afterTime = true;
+      else if (before === "-p" && afterTime) afterTime = false;
+      else if (SETTING.test(before) || WORDS_BEFORE_A_COMMAND.includes(before)) afterTime = false;
+      else return false;
+      timeWord = WORDS_BEFORE_TIME.includes(before);
+    }
+    return true;
   };
   /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
   const plainQuote = () => shell === "zsh" && inArithmetic();
@@ -1432,14 +1451,14 @@ function readAs(command: string, shell: Shell): Reading {
       const lineEnd = command.indexOf("\n", at);
       at = Math.min(lineEnd === -1 ? command.length : lineEnd, frame.limit);
     } else if (char === "\n") {
-      endCommand();
+      endCommand(true);
       at += 1;
       skipHeres();
     } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
-      endCommand();
+      endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
       at += 1;
     } else if (char === "(") {
-      endCommand();
+      endCommand(true);
       frame.open += 1;
       at += 1;
       // `((` is arithmetic when bash finds its `))`, and two subshells when it does not.
