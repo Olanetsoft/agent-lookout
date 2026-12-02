@@ -529,17 +529,38 @@ describe("a line too long to read in full", () => {
     const rules = names.map((name, at) =>
       rule({ decision: at % 2 === 0 ? "deny" : "ask", tool: "Bash", command: `${name}:*` }),
     );
-    // A command after sudo in ANSI-C quotes, eight deep, each read again as a line, so its
+    // A command after sudo in ANSI-C quotes, seven deep, each read again as a line, so its
     // words are read hundreds of times, each a place its program can be. Read in full, no
-    // command of it is a rule's, and the words of each rule are in the line in order.
-    let line = `sudo ${"a ".repeat(198)}`;
-    for (let level = 0; level < 8; level += 1) {
+    // command of it is a rule's, and the words of each rule are in the line in order. Eight
+    // deep, what bash and zsh read in `"$$[ ]"` would leave a line to read past the deepest,
+    // and the line would be held back by its words alone.
+    let line = `sudo ${"a ".repeat(396)}`;
+    for (let level = 0; level < 7; level += 1) {
       line = `sudo $'${line.replace(/[\\']/g, (mark) => `\\${mark}`)}'"$$[ ]"`;
     }
     line = `echo ${names.join(" ")}; ${line}`;
     const started = performance.now();
     for (let run = 0; run < 5; run += 1) expect(decideByRules(rules, bash(line))).toBeNull();
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  test("a line nested deeper than the second reading goes is held back by the rule's words in order", () => {
+    const deny = rule({ decision: "deny", tool: "Bash", command: "git push:*" });
+    const quoted = (line: string) => `"${line.replace(/[\\"$`]/g, (mark) => `\\${mark}`)}"`;
+    const nested = (line: string, levels: number) => {
+      let nest = line;
+      for (let level = 0; level < levels; level += 1) nest = `sh -c ${quoted(nest)}`;
+      return nest;
+    };
+    // The first reading takes the redirection's target for the program, so only the second
+    // finds git push. bash and zsh run it at every depth.
+    for (const levels of [8, 9, 10, 12]) {
+      const line = nested("2>/dev/null git push", levels);
+      expect(decideByRules([deny], bash(line)), `${levels} deep`).toMatchObject({
+        decision: "deny",
+      });
+    }
+    expect(decideByRules([deny], bash(nested("2>/dev/null git status", 10)))).toBeNull();
   });
 });
 

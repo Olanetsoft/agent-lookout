@@ -1232,7 +1232,7 @@ A deny or an ask rule only holds a request back, so it matches more loosely. A r
 - The rule's other words in order, with any words between them, so an option before them does not step around the rule: `git push:*` holds back `git -C . push` and `git --no-pager push`, and `git push --force:*` holds back `git push origin main --force`. That also holds back `git commit -m push`, which asks or denies more than the rule says, never less. An exact command, `git push`, holds back no command with a word after `push`.
 - After a program that runs another, such as `sudo`, `xargs`, `env`, `time` or `bash -c`, so `rm:*` denies `ls | xargs rm` and `sudo rm -rf dist`.
 
-A line that would take too long to read that way, such as one that nests `bash -c "…"` inside itself many deep, is held back when the rule's words are anywhere in it, in order.
+A line that would take too long to read that way, such as one that nests `bash -c "…"` more than eight deep, or many deep with something at each level that bash and zsh read differently, is held back when the rule's words are anywhere in it, in order.
 
 It still goes by the words as written, in the first 4,000 characters, which is what the dashboard shows. A command that a program not in that list runs, such as `npm exec rm`, or that a script, an alias or a git setting runs, is not caught, and neither is a letter that only looks like another. A deny rule here is a convenience, not a fence. Claude Code's own deny rules and its sandbox are the places to fence a command off.
 

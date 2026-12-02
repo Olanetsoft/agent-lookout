@@ -28,9 +28,10 @@
  * words between them, so an option written before them does not step around
  * the rule; and a command that begins with a program that runs another, such
  * as `sudo`, `xargs` or `bash -c`, is read from each of its words. The two
- * readings of a line take `MOST_STEPS` steps at most: a line that needs more
- * is held back when the rule's words are in it in order (`wordsInOrder`),
- * the one way either reading could find them. A rule
+ * readings of a line take `MOST_STEPS` steps at most, and the second reads
+ * words as lines `MOST_READINGS_INSIDE` deep at most: a line that needs more
+ * is held back when the rule's words are in it in order (`wordsInOrder`), as
+ * every command either reading finds for the rule has them so. A rule
  * that matches more than it says there asks or denies more often, never
  * less. Still, it is matched by words as they are written: a command run
  * another way, through a script, an alias or a program not in
@@ -1104,8 +1105,9 @@ export function plainCommandWords(command: string): string[] | null {
  * line of more than 250,000 characters is held back by its words alone. A
  * line of 4,000 characters, as many as the dashboard shows, takes less than
  * half of them in each of the slowest shapes known. One that nests
- * `bash -c "…"` inside itself many deep, read again at each depth, can take
- * most of them or more, and is then held back by its words.
+ * `bash -c "…"` many deep, each level read both as bash and as zsh reads it,
+ * can take twice the steps at each depth, and is then held back by its
+ * words.
  */
 export const MOST_STEPS = 16_000_000;
 
@@ -1130,10 +1132,15 @@ export function readingBudget(): ReadingBudget {
   return { left: MOST_STEPS };
 }
 
-/** Thrown when a reading would take more steps than its budget has left. */
+/**
+ * Thrown when a reading would take more steps than its budget has left, or
+ * would read a word as a line deeper than `MOST_READINGS_INSIDE`.
+ */
 export class TooLongToRead extends Error {
   constructor() {
-    super(`The line takes more than ${MOST_STEPS} steps to read.`);
+    super(
+      `The line takes more than ${MOST_STEPS} steps, or more readings inside one another, to read.`,
+    );
     this.name = "TooLongToRead";
   }
 }
@@ -1278,7 +1285,12 @@ const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
  */
 const WORDS_BEFORE_TIME: readonly string[] = ["{", "do", "then", "else"];
 
-/** How many times the second reading reads a quoted word after a program that runs another, one inside another. */
+/**
+ * How many times the second reading reads a quoted word after a program that
+ * runs another, one inside another. A line with such a word deeper than that
+ * is held back by its words in order, as one too long to read
+ * (`TooLongToRead`).
+ */
 const MOST_READINGS_INSIDE = 8;
 
 /**
@@ -1948,7 +1960,8 @@ function zshPastPart(
  * its own too, with the substitutions in it already read
  * left out (`READ_ALREADY`), up to `MOST_READINGS_INSIDE` such words one
  * inside another. Its steps are taken from `budget`, and when the line needs
- * more than it has left, it throws `TooLongToRead`.
+ * more than it has left, or a word to read deeper than that, it throws
+ * `TooLongToRead`.
  */
 export function shellCommandWords(
   command: string,
@@ -2013,7 +2026,10 @@ function readAsTheShell(command: string, inside: number, budget: ReadingBudget):
       merge(readAs(command, "zsh", budget, true));
     }
   }
-  if (inside < MOST_READINGS_INSIDE) {
+  if (runLines.length > 0) {
+    // A line with words to read deeper than that is held back by its words in order, as one
+    // too long to read.
+    if (inside >= MOST_READINGS_INSIDE) throw new TooLongToRead();
     for (const line of runLines) {
       for (const words of readAsTheShell(line, inside + 1, budget)) commands.push(words);
     }
