@@ -1553,7 +1553,11 @@ function joinedBack(at: number, joined: ReadonlySet<number>): number {
  */
 function pastSingleQuote(command: string, at: number, ansi: boolean, limit: number): number {
   let to = ansi ? at + 1 : at;
-  while (to < limit && command[to] !== "'") to += ansi && command[to] === "\\" ? 2 : 1;
+  while (to < limit) {
+    const code = command.charCodeAt(to);
+    if (code === 39) break;
+    to += ansi && code === 92 ? 2 : 1;
+  }
   return to + 1;
 }
 
@@ -2488,19 +2492,23 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       // backslashes is taken whole, as one string, and each backslash costs a stop's steps.
       frame.quotedWord = true;
       at += 2;
-      let text = "";
+      const parts: string[] = [];
       let from = at;
-      while (at < frame.limit && command[at] !== "'") {
-        if (command[at] === "\\") {
+      while (at < frame.limit) {
+        const code = command.charCodeAt(at);
+        if (code === 39) break;
+        if (code === 92) {
           spend(budget, STEPS_AT_A_STOP);
-          text += command.slice(from, at);
+          parts.push(command.slice(from, at));
           at += 1;
           from = at;
+          if (at < frame.limit) at += 1;
+          continue;
         }
         at += 1;
       }
-      text += command.slice(from, at);
-      add(text);
+      parts.push(command.slice(from, at));
+      add(parts.length === 1 ? (parts[0] as string) : parts.join(""));
       if (at < frame.limit) at += 1;
     } else if (
       char === "$" &&
