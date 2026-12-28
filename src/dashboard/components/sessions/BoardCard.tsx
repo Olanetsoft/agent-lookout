@@ -121,12 +121,8 @@ export function BoardCard({ session, now, agent }: BoardCardProps) {
                 <Truncated data-part='repository' className='min-w-0'>
                   {repository}
                 </Truncated>
-                <span aria-hidden className='whitespace-pre'>
-                  {" ·"}
-                </span>
-              </span>
-              {/* Read as "storefront, storefront-checkout". */}
-              <span className='sr-only'>,</span>{" "}
+                <span>,</span>
+              </span>{" "}
             </>
           )}
           <Tooltip content={session.cwd} mono>
@@ -172,12 +168,7 @@ export function BoardCard({ session, now, agent }: BoardCardProps) {
             <>
               {/* Read as "Terminal, Codex". */}
               {app !== null && <span className='sr-only'>, </span>}
-              <span className='relative flex min-w-0'>
-                {app !== null && (
-                  <span aria-hidden className='absolute right-full mr-1'>
-                    ·
-                  </span>
-                )}
+              <span className='flex min-w-0'>
                 <Truncated data-part='agent' className='min-w-0'>
                   {agent}
                 </Truncated>

@@ -36,7 +36,7 @@ export const NEWEST_REPLY = "Newest reply";
 export function tokenCountsCaption(tokens: TokenCounts): string {
   if (tokens.cached === undefined) return NEWEST_REPLY;
   const cached = tokens.cached === 0 ? "none" : tokenCount(tokens.cached);
-  return `${NEWEST_REPLY} · ${cached} of the input from a cache`;
+  return `${NEWEST_REPLY}, ${cached} of the input from a cache`;
 }
 
 /** What the dash stands for, to a screen reader. */

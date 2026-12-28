@@ -314,12 +314,12 @@ test("an empty search lists every session, those that need you first, longest wa
     option.querySelector('[data-slot="status-mark"]')?.getAttribute("data-kind"),
   ]);
   expect(shown).toEqual([
-    ["Needs you 9m", "search at 3f9a2c1 ·Claude Code", "needs-you"],
-    ["Needs you 4m", "storefront on checkout-flow ·Claude Code", "needs-you"],
-    ["Working 3m", "gateway on api-rate-limits ·Codex", "working"],
-    ["Working 12m", "payments on billing-webhooks ·night-shift", "working"],
-    ["Idle 1h 02m", "docs on main ·Claude Code", "idle"],
-    ["Finished 2h 01m ago", "mobile ·Claude Code", "finished"],
+    ["Needs you 9m", "search at 3f9a2c1, Claude Code", "needs-you"],
+    ["Needs you 4m", "storefront on checkout-flow, Claude Code", "needs-you"],
+    ["Working 3m", "gateway on api-rate-limits, Codex", "working"],
+    ["Working 12m", "payments on billing-webhooks, night-shift", "working"],
+    ["Idle 1h 02m", "docs on main, Claude Code", "idle"],
+    ["Finished 2h 01m ago", "mobile, Claude Code", "finished"],
   ]);
   // A commit is read character by character, in the mono.
   const commit = part(options()[0]!, "commit");
@@ -397,7 +397,7 @@ test("a session whose app is not known is shown and named with nothing said of t
 
   // With a folder: the folder, its branch and the agent, and no app.
   const billing = optionOf("billing-webhooks");
-  expect(part(billing, "place").textContent).toBe("payments on billing-webhooks ·night-shift");
+  expect(part(billing, "place").textContent).toBe("payments on billing-webhooks, night-shift");
   expect(billing.querySelector('[data-part="app"]')).toBeNull();
   // With no folder: the agent alone.
   const infra = optionOf("infra-terraform");
@@ -700,9 +700,6 @@ test("at the width of a phone the second line breaks between words, never inside
     const agent = part(option, "agent");
     // One box: it is on one line.
     expect(agent.getClientRects(), agent.textContent ?? "").toHaveLength(1);
-    const dot = agent.previousElementSibling as HTMLElement;
-    expect(dot.textContent).toBe("·");
-    expect(dot.getBoundingClientRect().top).toBe(agent.getBoundingClientRect().top);
     const branch = part(option, "branch");
     expect(branch.getClientRects(), branch.textContent ?? "").toHaveLength(1);
   }

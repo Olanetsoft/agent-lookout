@@ -18,5 +18,18 @@ beforeEach(async () => {
 });
 
 // Tests share one page, so a press of the last could be taken for the first half
-// of a double click whose other half is in this one.
-beforeEach(forgetPresses);
+// of a double click whose other half is in this one, and a layout query param
+// left in the address could carry into the next test.
+beforeEach(() => {
+  forgetPresses();
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("layout")) {
+    params.delete("layout");
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+    );
+  }
+});

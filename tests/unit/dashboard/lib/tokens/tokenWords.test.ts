@@ -88,10 +88,10 @@ describe("the counts in words", () => {
 
   test("always say they are the newest reply's, with how much of the input came from a cache when it is known", () => {
     expect(tokenCountsCaption({ input: 182_431, cached: 141_002, output: 9_120 })).toBe(
-      "Newest reply · 141,002 of the input from a cache",
+      "Newest reply, 141,002 of the input from a cache",
     );
     expect(tokenCountsCaption({ input: 2_048, cached: 0, output: 64 })).toBe(
-      "Newest reply · none of the input from a cache",
+      "Newest reply, none of the input from a cache",
     );
     expect(tokenCountsCaption({ input: 2_048, output: 64 })).toBe("Newest reply");
     expect(NEWEST_REPLY).toBe("Newest reply");

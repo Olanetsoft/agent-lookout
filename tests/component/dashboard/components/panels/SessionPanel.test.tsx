@@ -350,7 +350,7 @@ test("a Codex session working and quiet: its commit in the mono, how long it has
     Commit: "3f9a2c1",
     Started: "Not reported",
     Tokens:
-      "182,431 in, 9,120 out182,431 tokens in, 9,120 tokens outNewest reply · 141,002 of the input from a cache",
+      "182,431 in, 9,120 out182,431 tokens in, 9,120 tokens outNewest reply, 141,002 of the input from a cache",
     Waits: "Nonesince 13:47",
   });
   const commit = [...root.querySelectorAll("dt")].find((dt) => dt.textContent === "Commit");
@@ -388,7 +388,7 @@ test("the token counts of the newest reply are a fact after the process and befo
   const tokens = root.querySelector('[data-part="tokens"]') as HTMLElement;
   expect(tokens.closest('[data-slot="fact-row"]')?.querySelector("dt")?.textContent).toBe("Tokens");
   expect(root.querySelector('[data-part="tokens-note"]')?.textContent).toBe(
-    "Newest reply · 141,002 of the input from a cache",
+    "Newest reply, 141,002 of the input from a cache",
   );
   expect(warmPaint(tokens.closest('[data-slot="fact-row"]') as Element)).toEqual([]);
   // The counts are said once, in the details, and nowhere else in them.
@@ -1891,7 +1891,7 @@ test("a Claude Code session's token counts come with what it last said, from the
   await renderPanel(CLAUDE_ID);
   await expect.poll(() => messageText()?.textContent).toBe("Done.");
   expect(tokensFact()).toBe(
-    "63,478 in, 1,244 out63,478 tokens in, 1,244 tokens outNewest reply · 61,090 of the input from a cache",
+    "63,478 in, 1,244 out63,478 tokens in, 1,244 tokens outNewest reply, 61,090 of the input from a cache",
   );
   // One ask gave both, and the session in the list has no counts of its own.
   expect(asked).toEqual([askFor(CLAUDE_ID)]);

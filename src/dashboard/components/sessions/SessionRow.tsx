@@ -224,19 +224,14 @@ export function SessionRow({
           <Truncated data-part='agent' className='min-w-0'>
             {agent}
           </Truncated>
-          {/* Read as "tool, status". On screen the two are set apart by a dot. */}
+          {/* Read as "tool, status". On screen the two are set apart by space. */}
           <span className='sr-only'>, </span>
         </>
       )}
       <span
         data-part='status-time'
-        className='relative flex min-w-0 grow flex-wrap items-baseline justify-between gap-x-3 gap-y-px'
+        className='flex min-w-0 grow flex-wrap items-baseline justify-between gap-x-3 gap-y-px'
       >
-        {agent !== undefined && (
-          <span aria-hidden data-part='dot' className='absolute right-full mr-1'>
-            ·
-          </span>
-        )}
         {status}
         {duration}
       </span>

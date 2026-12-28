@@ -217,7 +217,7 @@ export function statusSentence(
   const sentence = (base: Omit<StatusSentence, "fact">): StatusSentence => {
     if (away.length === 0) return { ...base, fact };
     const note = `${sourceNames(away)} not connected`;
-    return { ...base, text: `${base.text} · ${note}`, short: `${base.short} · ${note}`, fact };
+    return { ...base, text: `${base.text}; ${note}`, short: `${base.short}, ${note}`, fact };
   };
 
   if (sessions.length > 0) {

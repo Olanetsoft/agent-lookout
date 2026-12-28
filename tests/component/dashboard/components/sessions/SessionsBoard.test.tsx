@@ -235,7 +235,7 @@ test("once two tools are found, a card names its own after the app", async () =>
   expect(where.querySelector('[data-part="app"]')?.textContent).toBe("Terminal");
   expect(where.querySelector('[data-part="agent"]')?.textContent).toBe("my-agent");
   // Read as "Terminal, my-agent"; on screen a dot sets the two apart.
-  expect(where.textContent).toBe("Terminal, ·my-agent");
+  expect(where.textContent).toBe("Terminal, my-agent");
 });
 
 test("a card leaves out an app that is not known, and the tool then stands alone", async () => {
@@ -563,11 +563,9 @@ test.each(["dark", "light"] as const)(
     const repository = place.querySelector('[data-part="repository"]') as HTMLElement;
     const folder = place.querySelector('[data-part="project"]') as HTMLElement;
 
-    // Shown as "storefront · storefront-checkout on checkout-flow", and read
-    // as "storefront, storefront-checkout on branch checkout-flow".
+    // Shown and read as "storefront, storefront-checkout on branch checkout-flow".
     expect(repository.textContent).toBe("storefront");
-    expect(place.querySelector('[aria-hidden="true"]')?.textContent).toBe(" ·");
-    expect(place.textContent).toBe("storefront ·, storefront-checkout on branch checkout-flow");
+    expect(place.textContent).toBe("storefront, storefront-checkout on branch checkout-flow");
     expect(repository.getBoundingClientRect().right).toBeLessThan(
       folder.getBoundingClientRect().left,
     );
@@ -596,30 +594,32 @@ test.each(["dark", "light"] as const)(
     const search = cardOf(screen.container, "search-indexing").querySelector(
       '[data-part="place"]',
     )!;
-    expect(search.textContent).toBe("storefront ·, storefront-search");
+    expect(search.textContent).toBe("storefront, storefront-search");
     expect(search.querySelector('[data-part="git"]')).toBeNull();
     expect(warmPaint(screen.container)).toEqual([]);
   },
 );
 
-test("in a narrow column the dot stays with the repository, the folder and the branch take a line each, and nothing runs past the card", async () => {
+test("in a narrow column the comma stays with the repository, the folder and the branch take a line each, and nothing runs past the card", async () => {
   const screen = await renderBoard(IN_WORKTREES);
   await document.fonts.ready;
   const card = cardOf(screen.container, "checkout-flow");
   const place = card.querySelector('[data-part="place"]') as HTMLElement;
   const repository = place.querySelector('[data-part="repository"]')!.getBoundingClientRect();
-  const dot = place.querySelector('[aria-hidden="true"]')!.getBoundingClientRect();
+  const comma = place
+    .querySelector('[data-part="repository"]')!
+    .nextElementSibling!.getBoundingClientRect();
   const folder = place.querySelector('[data-part="project"]')!.getBoundingClientRect();
   const branch = place.querySelector('[data-part="branch"]')!.getBoundingClientRect();
   const lineHeight = parseFloat(getComputedStyle(place).lineHeight);
 
-  // The line ends with the dot: no line starts with one.
-  expect(dot.top).toBe(repository.top);
-  expect(dot.left).toBeGreaterThanOrEqual(repository.right - 0.5);
+  // The line ends with the comma: no line starts with one.
+  expect(comma.top).toBe(repository.top);
+  expect(comma.left).toBeGreaterThanOrEqual(repository.right - 0.5);
   expect(folder.top).toBeGreaterThanOrEqual(repository.bottom - 0.5);
   expect(branch.top).toBeGreaterThanOrEqual(folder.bottom - 0.5);
   expect(place.getBoundingClientRect().height).toBeLessThanOrEqual(3 * lineHeight + 0.5);
-  for (const part of [repository, dot, folder, branch]) {
+  for (const part of [repository, comma, folder, branch]) {
     expect(part.right).toBeLessThanOrEqual(place.getBoundingClientRect().right + 0.5);
   }
   expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);

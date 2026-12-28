@@ -133,10 +133,13 @@ function Result({ session, agent, asOf, id, active, onPoint, onPick }: ResultPro
             )}
           </span>
         </p>
-        {/* A long folder or branch breaks between words where it can. The agent keeps its dot and stays whole. */}
-        <p data-part='place' className='text-body wrap-break-word text-ink-secondary'>
+        {/* A long folder or branch breaks between words where it can. The agent stays whole. */}
+        <p
+          data-part='place'
+          className='flex flex-wrap items-baseline gap-x-3 gap-y-px text-body wrap-break-word text-ink-secondary'
+        >
           {session.project !== null && (
-            <>
+            <span>
               <span data-part='project'>{session.project}</span>
               {branch !== undefined ? (
                 <>
@@ -151,15 +154,11 @@ function Result({ session, agent, asOf, id, active, onPoint, onPick }: ResultPro
                     {commit}
                   </span>
                 </>
-              ) : null}{" "}
-            </>
+              ) : null}
+              <span className='sr-only'>, </span>
+            </span>
           )}
           <span className='whitespace-nowrap'>
-            {session.project !== null && (
-              <span aria-hidden className='mr-1.5 ml-0.5'>
-                ·
-              </span>
-            )}
             <span data-part='agent'>{agent}</span>
             {session.machine !== undefined && (
               <>
@@ -376,7 +375,7 @@ export function SearchDialog({
           data-state={open ? "open" : "closed"}
           className='fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in'
         />
-        <Dialog.Overlay className='fixed inset-0 z-50 overflow-y-auto px-4 pt-[12vh] pb-24 data-[state=closed]:animate-fade-out'>
+        <Dialog.Overlay className='thin-scroll fixed inset-0 z-50 overflow-y-auto px-4 pt-[12vh] pb-24 data-[state=closed]:animate-fade-out'>
           <Dialog.Content
             data-slot='search-dialog'
             aria-describedby={undefined}
