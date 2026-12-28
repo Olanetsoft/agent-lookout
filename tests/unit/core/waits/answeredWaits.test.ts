@@ -121,7 +121,8 @@ describe("the answers put to a poll", () => {
   });
 
   test("a session still in the wait that was answered is marked, and the answer kept", () => {
-    const answers = new Map([[ID, answeredAt(T0)]]);
+    const wait = answeredAt(T0);
+    const answers = new Map([[ID, [wait]]]);
     const { ids, kept } = answeredNow(answers, snapshot([waiting()]), POLL);
     expect([...ids]).toEqual([ID]);
     expect(kept).toEqual(answers);
@@ -141,7 +142,7 @@ describe("the answers put to a poll", () => {
   });
 
   test("an answer with `from` is kept past a poll that finds its session working, and let go with the session", () => {
-    const answers = new Map([[ID, { ...answeredAt(T0), from: T0 + 1_000 }]]);
+    const answers = new Map([[ID, [{ ...answeredAt(T0), from: T0 + 1_000 }]]]);
     const working = waiting({ status: "working", waitingReason: undefined });
     const { ids, kept } = answeredNow(answers, snapshot([working]), POLL);
     expect([ids.size, kept]).toEqual([0, answers]);
@@ -150,7 +151,7 @@ describe("the answers put to a poll", () => {
 
   test("an answer whose source could not be read this time is kept, and marks nothing", () => {
     for (const state of ["error", "searching", "unavailable"] as const) {
-      const answers = new Map([[ID, answeredAt(T0)]]);
+      const answers = new Map([[ID, [answeredAt(T0)]]]);
       const { ids, kept } = answeredNow(answers, snapshot([], state), POLL);
       expect(ids.size, state).toBe(0);
       expect(kept, state).toEqual(answers);
@@ -186,5 +187,50 @@ describe("the answers put to a poll", () => {
     // A clock set back a moment, as it can be when it is corrected, lets nothing go.
     const moment = new Map([[ID, answeredAt(T0, POLL + 200)]]);
     expect([...answeredNow(moment, snapshot([waiting()]), POLL).ids]).toEqual([ID]);
+  });
+
+  test("answers for two processes of one session are kept until each process's own file moves on", () => {
+    const waitA: AnsweredWait = { source: "claude-code", pid: 4241, since: T0, at: POLL - 2_000 };
+    const waitB: AnsweredWait = {
+      source: "claude-code",
+      pid: 4242,
+      since: T0 + 500,
+      at: POLL - 1_000,
+    };
+    const both = new Map([[ID, [waitA, waitB]]]);
+
+    // Poll lists process B in its wait: B is marked answered and A's answer is kept too.
+    const poll1 = answeredNow(
+      both,
+      snapshot([waiting({ pid: 4242, statusSince: T0 + 500 })]),
+      POLL,
+    );
+    expect([...poll1.ids]).toEqual([ID]);
+    expect(poll1.kept.get(ID)).toEqual([waitA, waitB]);
+
+    // B moves on and the collector lists process A still in its answered wait: A is marked answered.
+    const poll2 = answeredNow(
+      poll1.kept,
+      snapshot([waiting({ pid: 4241, statusSince: T0 })]),
+      POLL + 500,
+    );
+    expect([...poll2.ids]).toEqual([ID]);
+    expect(poll2.kept.get(ID)).toEqual([waitA, waitB]);
+
+    // A moves on to working: A's answer is let go, and B's expires once ANSWER_HOLDS_MS passes.
+    const poll3 = answeredNow(
+      poll2.kept,
+      snapshot([waiting({ pid: 4241, status: "working", waitingReason: undefined })]),
+      POLL + 1_000,
+    );
+    expect([...poll3.ids]).toEqual([]);
+    expect(poll3.kept.get(ID)).toEqual([waitB]);
+
+    const poll4 = answeredNow(
+      poll3.kept,
+      snapshot([waiting({ pid: 4241, status: "working", waitingReason: undefined })]),
+      POLL - 1_000 + ANSWER_HOLDS_MS,
+    );
+    expect(poll4.kept.size).toBe(0);
   });
 });

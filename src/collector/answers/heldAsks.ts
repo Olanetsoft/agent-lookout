@@ -306,8 +306,8 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
   const newId = options.newId ?? (() => randomBytes(16).toString("hex"));
   let startedAt = now();
   const held = new Map<string, Held>();
-  /** The requests answered whose session may still read as waiting in that wait, by session id. */
-  let answers = new Map<string, AnsweredWait>();
+  /** The requests answered whose session may still read as waiting in that wait, per process of each session. */
+  let answers = new Map<string, AnsweredWait[]>();
   /** Requests a newer one of their session came after, kept for the rule that answers them. */
   const aside = new Set<Held>();
   /** Each session's newest prompt let go unanswered: its wait, null until it is known, and when. */
@@ -332,12 +332,51 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
     }
   }
 
+  /** The most recent answer kept for a session, or for one process of it when `pid` is given. */
+  function latestAnswer(sessionId: string, pid?: number): AnsweredWait | undefined {
+    const list = answers.get(sessionId);
+    if (!list || list.length === 0) return undefined;
+    const pool = pid === undefined ? list : list.filter((one) => one.pid === pid);
+    return pool.reduce<AnsweredWait | undefined>(
+      (newest, one) => (newest === undefined || one.at >= newest.at ? one : newest),
+      undefined,
+    );
+  }
+
+  /** Keeps an answer for its process, leaving answers for other processes of the same session intact. */
+  function recordAnswer(sessionId: string, given: AnsweredWait): void {
+    const list = answers.get(sessionId) ?? [];
+    const same = list.find((one) => one.pid === given.pid);
+    const late =
+      same !== undefined && same.since !== null && given.since !== null && same.since > given.since;
+    if (late) return;
+    const next = list.filter((one) => one.pid !== given.pid);
+    next.push(given);
+    answers.set(sessionId, next);
+  }
+
+  /** Drops kept answers for a session, or only for one process (and any pid-less answer) when `pid` is given. */
+  function forgetAnswer(sessionId: string, pid?: number): void {
+    if (pid === undefined) {
+      answers.delete(sessionId);
+      return;
+    }
+    const list = answers.get(sessionId);
+    if (!list) return;
+    const remaining = list.filter((one) => one.pid !== undefined && one.pid !== pid);
+    if (remaining.length === 0) answers.delete(sessionId);
+    else answers.set(sessionId, remaining);
+  }
+
   /** The earliest the wait of a request can have begun, or that of one answered just before it. */
   const earliest = ({ before, arrivedAt }: Held) => before?.from ?? arrivedAt - OWN_WAIT_MS;
 
   /** Whether the wait a request was confirmed in may be one before its own. */
-  const early = ({ since, before, arrivedAt }: Held) =>
-    since !== null && (since < arrivedAt - OWN_WAIT_MS || since <= (before?.at ?? 0));
+  const early = ({ since, before, arrivedAt, pid }: Held) =>
+    since !== null &&
+    (since < arrivedAt - OWN_WAIT_MS ||
+      (since <= (before?.at ?? 0) &&
+        (before?.pid === undefined || pid === undefined || before.pid === pid)));
 
   /** Whether the file may have yet to say a request's own wait: so soon after it arrived, or an answer before it. */
   const mayLag = ({ before, arrivedAt }: Held, at: number) =>
@@ -348,7 +387,10 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
     if (PROMPT_LEFT_OPEN.includes(reason) && entry.reply.isOpen()) {
       const { sessionId, arrivedAt } = entry;
       leftOpen.set(sessionId, { wait: early(entry) ? null : entry.wait, at: now(), arrivedAt });
-      answers.delete(entry.sessionId);
+      forgetAnswer(entry.sessionId, entry.pid);
+    } else if (!entry.confirmed && !entry.byRule) {
+      // A non-rule prompt that ended before confirming was still a new prompt for its session.
+      forgetAnswer(entry.sessionId);
     }
     if (entry.reply.isOpen()) entry.reply.send("");
     options.onDrop?.(reason, entry.sessionId);
@@ -363,12 +405,16 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
   }
 
   function confirm(entry: Held, reading: RegistryReading & { status: "waiting" }): void {
+    const priorForPid =
+      reading.pid === undefined ? undefined : latestAnswer(entry.sessionId, reading.pid);
+    if (priorForPid !== undefined) entry.before = priorForPid;
     entry.confirmed = true;
     entry.wait = reading.wait;
     entry.since = reading.since ?? null;
     entry.pid = reading.pid;
     const open = leftOpen.get(entry.sessionId);
     if (open && !early(entry)) open.wait ??= reading.wait;
+    if (!answeringByRule(entry)) forgetAnswer(entry.sessionId, reading.pid);
   }
 
   /**
@@ -477,10 +523,7 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
       ...(moves && { from: Math.max(earliest(entry), open?.arrivedAt ?? 0) }),
       ...(open && { until: at + GRACE_MS }),
     };
-    // One read before an answer to a newer wait was given says nothing of that wait.
-    const last = answers.get(sessionId)?.since ?? null;
-    const late = last !== null && entry.since !== null && last > entry.since;
-    if (!late && !othersOpen(entry)) answers.set(sessionId, given);
+    if (!othersOpen(entry)) recordAnswer(sessionId, given);
     // The file can move on from this wait to that of one still held.
     for (const other of all()) {
       if (other.sessionId === sessionId && !other.answering) other.before = given;
@@ -512,7 +555,10 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
     const request: HookRequest = { sessionId: entry.sessionId, shown: entry.shown };
     const verdict = verdictOf(entry);
     entry.byRule = verdict !== null;
-    if (verdict === null) return;
+    if (verdict === null) {
+      forgetAnswer(entry.sessionId, entry.pid);
+      return;
+    }
     void answer(entry.sessionId, entry.requestId, verdict.decision).then((outcome) => {
       if (outcome === "answered") rules.answered(request, verdict);
     });
@@ -561,9 +607,7 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
         held.delete(older.sessionId);
         aside.add(older);
       } else if (older) drop(older, "newer");
-      const before = answers.get(request.sessionId) ?? older?.before;
-      // A new prompt: whatever was answered before it is over.
-      answers.delete(request.sessionId);
+      const before = latestAnswer(request.sessionId) ?? older?.before;
       const entry: Held = {
         requestId: newId(),
         sessionId: request.sessionId,
@@ -578,6 +622,15 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
         answering: false,
         byRule: false,
       };
+      // A new human prompt ends earlier answers once we know its process (or at
+      // once when only one process was answered). A prompt a rule will answer
+      // keeps other processes' answers intact.
+      const existing = answers.get(request.sessionId);
+      const multiplePids =
+        existing !== undefined &&
+        existing.length > 1 &&
+        existing.every((one) => one.pid !== undefined);
+      if (verdictOf(entry) === null && !multiplePids) answers.delete(request.sessionId);
       if (all().length >= MAX_HELD) {
         drop(entry, "full");
         return;
@@ -615,6 +668,9 @@ export function createHeldAsks(options: HeldAsksOptions): HeldAsks {
     answeredIn(snapshot) {
       const { ids, kept } = answeredNow(answers, snapshot, now());
       answers = kept;
+      for (const entry of all()) {
+        if (!entry.confirmed && !answeringByRule(entry)) ids.delete(entry.sessionId);
+      }
       for (const [id, { at }] of leftOpen) {
         const session = snapshot.sessions.find((listed) => listed.id === id);
         const over = !session || !inAnsweredWait(session, { since: null });
