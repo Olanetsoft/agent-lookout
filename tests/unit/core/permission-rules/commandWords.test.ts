@@ -287,6 +287,56 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("more shell forms: zsh -, brace expansion, inline expansions, here-doc expansions, pipelines into shells and ANSI-C escapes", () => {
+    const push = ruleCommandOf("git push:*");
+    for (const command of [
+      "- git push",
+      "- 2>/dev/null git push",
+      "{,} 2>/dev/null git push",
+      "$1git push",
+      "g${X}it push",
+      "g$(true)it push",
+      "g`true`it push",
+      "g{,}it push",
+      "su${X}do git push",
+      'echo "${X:-$(2>x git push)}"',
+      "cat <<E\n$(2>x git push)\nE",
+      "cat <<-E\n\t${X:-$(2>x git push)}\n\tE",
+      "echo 'git push' | bash",
+      "echo git push | sh",
+      "printf '%s\\n' 'git push' | zsh",
+      "echo 'git push' | tee out | bash",
+      "cat <<E | bash\ngit push\nE",
+      "bash <<E\ngit push\nE",
+      "bash <<'E'\ngit push\nE",
+      "bash <<< 'git push'",
+      "$'\\x73udo' git push",
+      "$'\\163udo' git push",
+      "$'\\u0073udo' git push",
+      "eval $'git\\tpush'",
+      "$'\\x67it' push",
+    ]) {
+      const read = shellCommandWords(command);
+      expect(
+        read.some((words) => looselyMatches(push, words)),
+        command,
+      ).toBe(true);
+    }
+    // Quoted here-document for a non-runner does not expand $( ), and piping into a non-runner does not execute its input.
+    for (const safe of [
+      "cat <<'E'\n$(2>x git push)\nE",
+      "echo 'git push' | grep push",
+      "echo - git push",
+      "echo g${X}it push",
+    ]) {
+      const read = shellCommandWords(safe);
+      expect(
+        read.some((words) => looselyMatches(push, words)),
+        safe,
+      ).toBe(false);
+    }
+  });
+
   test("a redirection, its number and its target are passed over", () => {
     for (const command of [
       "git push > push.log --force",

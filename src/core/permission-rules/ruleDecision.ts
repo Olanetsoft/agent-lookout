@@ -14,6 +14,7 @@ import {
   runsCodeBySubcommand,
   sendsOrRunsCode,
   shellCommandWords,
+  strippedUnmarkedLine,
   unmarkedLine,
   wordsInOrder,
   wordsMatch,
@@ -133,6 +134,8 @@ function once(read: () => string[][]): Reading {
 interface Line {
   /** Its text with the marks a reading can take out of a word taken out (`unmarkedLine`). */
   unmarked: () => string;
+  /** The same after decoding `$'…'` escapes and stripping inline expansions (`strippedUnmarkedLine`). */
+  stripped: () => string;
   /** Its two readings, the second made only when a rule needs it. */
   readings: readonly Reading[];
 }
@@ -149,7 +152,10 @@ function holdsBack(rule: PermissionRule, request: RuleRequest, line: Line): bool
   if (request.tool !== COMMAND_TOOL || request.command === undefined) return false;
   const wanted = ruleCommandOf(rule.command);
   // No command of either reading has the rule's words unless the line has them in order.
-  if (!wordsInOrder(wanted, line.unmarked())) return false;
+  if (!wordsInOrder(wanted, line.unmarked())) {
+    const stripped = line.stripped();
+    if (stripped === "" || !wordsInOrder(wanted, stripped)) return false;
+  }
   for (const read of line.readings) {
     const commands = read();
     // Too long to read, or not to be read at all: held back by its words in order alone.
@@ -202,8 +208,10 @@ export function decideByRules(
   const command = request.command ?? "";
   const budget = readingBudget();
   let unmarked: string | undefined;
+  let stripped: string | undefined;
   const line: Line = {
     unmarked: () => (unmarked ??= unmarkedLine(command)),
+    stripped: () => (stripped ??= strippedUnmarkedLine(command)),
     readings: [
       once(() => looseReading(command, budget)),
       once(() => shellCommandWords(command, budget)),

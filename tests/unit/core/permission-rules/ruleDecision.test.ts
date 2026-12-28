@@ -271,6 +271,18 @@ describe("a deny or an ask rule matches more loosely, but still by words", () =>
       ["git push:*", "echo:*", 'echo "${B:-`FOO="a b" git push --force`}"'],
       ["git push:*", "echo:*", 'echo "${B:-${C:-$(FOO="a b" git push --force)}}"'],
       ["git push:*", "echo:*", 'echo "${B:-\'$(FOO="a b" git push --force)\'}"'],
+      ["git push:*", "git push:*", "- git push"],
+      ["git push:*", "git push:*", "{,} 2>/dev/null git push"],
+      ["git push:*", "git push:*", "$1git push"],
+      ["git push:*", "git push:*", "g${X}it push"],
+      ["git push:*", "echo:*", 'echo "${X:-$(2>x git push)}"'],
+      ["git push:*", "cat:*", "cat <<E\n$(2>x git push)\nE"],
+      ["git push:*", "echo:*", "echo 'git push' | bash"],
+      ["git push:*", "echo:*", "bash <<E\ngit push\nE"],
+      ["git push:*", "echo:*", "bash <<'E'\ngit push\nE"],
+      ["git push:*", "git push:*", "$'\\x73udo' git push"],
+      ["git push:*", "git push:*", "eval $'git\\tpush'"],
+      ["git push:*", "git push:*", "$'\\x67it' push"],
     ] as const) {
       const deny = rule({ decision: "deny", tool: "Bash", command: denied });
       const allow = rule({ decision: "allow", tool: "Bash", command: allowed });
