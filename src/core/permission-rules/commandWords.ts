@@ -1240,6 +1240,18 @@ function isHexCode(code: number): boolean {
   return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
 }
 
+function isVarStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isVarChar(code: number): boolean {
+  return isVarStart(code) || (code >= 48 && code <= 57);
+}
+
+function isSpecialParam(code: number): boolean {
+  return (code >= 48 && code <= 57) || code === 64 || code === 42 || code === 33;
+}
+
 /**
  * Strips inline shell expansions that can expand to nothing (`${…}`, `$(…)`,
  * `$[…]`, backticks, brace expansions `{…, …}`, `$1`..`$9`, `$@`, `$*`, `$!`,
@@ -1253,17 +1265,17 @@ function stripExpansions(word: string, decodeAnsi = false): string {
   let steps = word.length * 2;
   while (at < word.length && steps > 0) {
     steps -= 1;
-    const ch = word[at];
-    const next = word[at + 1];
-    if (decodeAnsi && ch === "$" && next === "'") {
+    const code = word.charCodeAt(at);
+    const nextCode = at + 1 < word.length ? word.charCodeAt(at + 1) : -1;
+    if (decodeAnsi && code === 36 && nextCode === 39) {
       parts.push(word.slice(from, at));
       at += 2;
       let seg = at;
       while (at < word.length && steps > 0) {
         steps -= 1;
-        const code = word.charCodeAt(at);
-        if (code === 39) break;
-        if (code === 92) {
+        const c = word.charCodeAt(at);
+        if (c === 39) break;
+        if (c === 92) {
           parts.push(word.slice(seg, at));
           const decoded = decodeAnsiEscape(word, at + 1, word.length);
           parts.push(decoded.text);
@@ -1278,17 +1290,17 @@ function stripExpansions(word: string, decodeAnsi = false): string {
       from = at;
       continue;
     }
-    if (ch === "$" && (next === "{" || next === "(" || next === "[")) {
-      const close = next === "{" ? "}" : next === "(" ? ")" : "]";
+    if (code === 36 && (nextCode === 123 || nextCode === 40 || nextCode === 91)) {
+      const closeCode = nextCode === 123 ? 125 : nextCode === 40 ? 41 : 93;
       let depth = 1;
       let to = at + 2;
       while (to < word.length && depth > 0 && steps > 0) {
         steps -= 1;
-        const c = word[to];
-        if (c === "\\") to += 2;
+        const c = word.charCodeAt(to);
+        if (c === 92) to += 2;
         else {
-          if (c === next) depth += 1;
-          else if (c === close) depth -= 1;
+          if (c === nextCode) depth += 1;
+          else if (c === closeCode) depth -= 1;
           to += 1;
         }
       }
@@ -1298,36 +1310,36 @@ function stripExpansions(word: string, decodeAnsi = false): string {
         from = to;
         continue;
       }
-    } else if (ch === "`") {
+    } else if (code === 96) {
       let to = at + 1;
-      while (to < word.length && word[to] !== "`" && steps > 0) {
+      while (to < word.length && word.charCodeAt(to) !== 96 && steps > 0) {
         steps -= 1;
-        to += word[to] === "\\" ? 2 : 1;
+        to += word.charCodeAt(to) === 92 ? 2 : 1;
       }
-      if (to < word.length && word[to] === "`") {
+      if (to < word.length && word.charCodeAt(to) === 96) {
         parts.push(word.slice(from, at));
         at = to + 1;
         from = at;
         continue;
       }
-    } else if (ch === "$" && next !== undefined) {
-      if (/[0-9@*!]/.test(next)) {
+    } else if (code === 36 && nextCode !== -1) {
+      if (isSpecialParam(nextCode)) {
         parts.push(word.slice(from, at));
         at += 2;
         from = at;
         continue;
       }
-      if (/[A-Za-z_]/.test(next)) {
+      if (isVarStart(nextCode)) {
         let to = at + 2;
-        while (to < word.length && /[A-Za-z0-9_]/.test(word[to] as string)) to += 1;
+        while (to < word.length && isVarChar(word.charCodeAt(to))) to += 1;
         parts.push(word.slice(from, at));
         at = to;
         from = to;
         continue;
       }
-    } else if (ch === "{") {
+    } else if (code === 123) {
       const close = word.indexOf("}", at + 1);
-      if (close !== -1 && word.slice(at + 1, close).includes(",")) {
+      if (close !== -1 && word.indexOf(",", at + 1) !== -1 && word.indexOf(",", at + 1) < close) {
         parts.push(word.slice(from, at));
         at = close + 1;
         from = at;
@@ -2467,7 +2479,11 @@ function readAs(
     const args = again.slice(first + 1);
     commands.push(found);
     const runner = startsWithRunner(found);
-    const stdinRunner = readsCommandsFromStdin(found);
+    const hasStdin =
+      hereStrings.length > 0 ||
+      frame.pipeArgs.length > 0 ||
+      commandHeres.length > 0 ||
+      frame.pipeHeres.length > 0;
     // After a program that runs another, or a first word that may stand for one, each word with
     // a blank in it may be a command of its own, as in `bash -c '…'`. When the command reads
     // commands from stdin, as `bash` or `sudo sh` does, its here-strings, here-documents and
@@ -2475,7 +2491,7 @@ function readAs(
     if (runner) {
       for (const word of args) if (/\s/u.test(word)) runLines.push(word);
     }
-    if (stdinRunner) {
+    if (hasStdin && readsCommandsFromStdin(found)) {
       for (const text of hereStrings) runLines.push(text);
       for (const text of frame.pipeArgs) runLines.push(text);
       for (const here of commandHeres) here.runner = true;
@@ -3131,6 +3147,7 @@ function namesProgram(word: string, name: string): boolean {
     return end.includes("/") && programOf(end) === name;
   };
   if (matches(word)) return true;
+  if (word.length <= name.length) return false;
   const stripped = stripExpansions(word);
   return stripped !== word && matches(stripped);
 }
