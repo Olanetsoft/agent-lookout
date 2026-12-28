@@ -4,6 +4,12 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ## Unreleased
 
+### Changed
+
+- The Sessions view's layout choice (List, Repos, or Board) is kept in the page's URL (`?layout=board`, `?layout=repositories`) so a view can be shared and survives reload.
+- History charts use straight step lines, square reading marks, and square point marks for isolated samples.
+- Removed decorative middle-dot separators, landing-page eyebrow numbering, and non-code monospace labels across the dashboard and landing page, and styled dialog overlay scrollbars to match inner lists.
+
 ### Fixed
 
 - An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)

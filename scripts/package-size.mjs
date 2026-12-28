@@ -121,11 +121,15 @@ import { gunzipSync } from "node:zlib";
  * computer, unpacked reached 4.91 MB, installed 6.73 MB, and the tarball
  * 1.297 MB, 3 KB under its limit. From 0.2.32 they added 39 KB unpacked, their
  * code in the command and the documents the package ships.
+ *
+ * Installed was raised from 6.80 MB to 7.00 MB once post-0.2.33 fixes and a
+ * newer nodemailer release under `^10.3.1` took installed to 6.85 MB while
+ * unpacked (4.95 MB) and the tarball (1.31 MB) stayed under their limits.
  */
 const LIMITS = {
   tarball: 1_350_000,
   unpacked: 5_000_000,
-  installed: 6_800_000,
+  installed: 7_000_000,
 };
 
 /** Bytes as megabytes, as npm gives sizes. */

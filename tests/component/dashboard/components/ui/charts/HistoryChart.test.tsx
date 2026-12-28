@@ -96,17 +96,21 @@ test("a history chart draws both axes, hatches unmeasured time and reads out the
   expect(readingBox.boxShadow).toContain(`${rgbOf("var(--rule)")} 0px 0px 0px 1px inset`);
   expect(readingBox.borderRadius).toBe("10px");
   expect(readingBox.backdropFilter).toBe("none");
-  expect(chart.element().querySelector('[data-part="crosshair"] circle')).not.toBeNull();
+  expect(
+    chart.element().querySelector('[data-part="crosshair"] rect[data-part="reading-mark"]'),
+  ).not.toBeNull();
 
   await pointAt(0.5);
   await vi.waitFor(() => expect(reading()[1]).toBe("1 need you"));
   expect(reading()[0]).toMatch(/^17:52:(2[89]|3[01])$/);
 
-  // Over the hatch it says so, and draws no dot: there is no value there.
+  // Over the hatch it says so, and draws no mark: there is no value there.
   await pointAt(0.1);
   await vi.waitFor(() => expect(reading()[1]).toBe("Not measured"));
   expect(reading()[0]).toMatch(/^17:46:(2[89]|3[01])$/);
-  expect(chart.element().querySelector('[data-part="crosshair"] circle')).toBeNull();
+  expect(
+    chart.element().querySelector('[data-part="crosshair"] rect[data-part="reading-mark"]'),
+  ).toBeNull();
 });
 
 test("a history chart can be read with the keyboard", async () => {
@@ -208,4 +212,28 @@ test("a history chart keeps a reading taken just after it loses focus", async ()
   expect(reading()[1]).toBe("1 working");
   expect(reading()[0]).toMatch(/^17:52:(2[89]|3[01])$/);
   expect(element.querySelector('[data-part="crosshair"]')).not.toBeNull();
+});
+
+test("a history chart draws a square mark for an isolated sample", async () => {
+  const start = new Date(2026, 0, 5, 17, 45, 0).getTime();
+  const end = start + 900_000;
+  const screen = await render(
+    <div style={{ width: 630 }}>
+      <HistoryChart
+        samples={[{ at: start + 450_000, value: 2 }]}
+        start={start}
+        end={end}
+        tone='working'
+        label='Sessions working'
+        describe={(count) => `${count} working`}
+      />
+    </div>,
+  );
+  const chart = screen.getByRole("slider");
+  await vi.waitFor(() =>
+    expect(chart.element().querySelector('rect[data-part="isolated-point"]')).not.toBeNull(),
+  );
+  const mark = chart.element().querySelector('rect[data-part="isolated-point"]') as SVGRectElement;
+  expect(mark.getAttribute("width")).toBe("6");
+  expect(mark.getAttribute("height")).toBe("6");
 });

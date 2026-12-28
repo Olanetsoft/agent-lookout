@@ -226,3 +226,11 @@ test("a reading in the stretch held to an edge is the nearest sample", () => {
   expect(readAt(runs, START)?.value).toBe(2);
   expect(readAt(runs, END)?.value).toBe(2);
 });
+
+test("an isolated sample between unmeasured stretches is returned as an isolated point", () => {
+  const frame = { left: 0, right: 120, top: 0, bottom: 100, ceiling: 4 };
+  const geometry = buildSteps([{ at: START + 7.5 * MINUTE, value: 2 }], WINDOW, frame);
+
+  expect(geometry.isolated).toEqual([{ x: 60, y: 50 }]);
+  expect(geometry.runs).toHaveLength(1);
+});
