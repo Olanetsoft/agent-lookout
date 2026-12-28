@@ -1159,9 +1159,210 @@ function spend(budget: ReadingBudget, steps: number): void {
  */
 const MARKS_TAKEN_OUT = /['"\\$\n]/g;
 
+/**
+ * Decodes one backslash escape inside ANSI-C quotes (`$'…'`), where `at`
+ * points just past the backslash, up to `limit`. Uses `charCodeAt` so no
+ * single-character strings are allocated over long non-ASCII runs.
+ */
+function decodeAnsiEscape(
+  command: string,
+  at: number,
+  limit: number,
+): { text: string; next: number } {
+  if (at >= limit) return { text: "\\", next: at };
+  const code = command.charCodeAt(at);
+  switch (code) {
+    case 97: // a
+      return { text: "\x07", next: at + 1 };
+    case 98: // b
+      return { text: "\b", next: at + 1 };
+    case 69: // E
+    case 101: // e
+      return { text: "\x1b", next: at + 1 };
+    case 102: // f
+      return { text: "\f", next: at + 1 };
+    case 110: // n
+      return { text: "\n", next: at + 1 };
+    case 114: // r
+      return { text: "\r", next: at + 1 };
+    case 116: // t
+      return { text: "\t", next: at + 1 };
+    case 118: // v
+      return { text: "\v", next: at + 1 };
+    case 92: // \
+      return { text: "\\", next: at + 1 };
+    case 39: // '
+      return { text: "'", next: at + 1 };
+    case 34: // "
+      return { text: '"', next: at + 1 };
+    case 63: // ?
+      return { text: "?", next: at + 1 };
+    case 120: // xHH
+    case 117: // uHHHH
+    case 85: {
+      // UHHHHHHHH
+      const maxDigits = code === 120 ? 2 : code === 117 ? 4 : 8;
+      let end = at + 1;
+      while (end < limit && end - (at + 1) < maxDigits && isHexCode(command.charCodeAt(end))) {
+        end += 1;
+      }
+      if (end === at + 1) return { text: command.slice(at - 1, at + 1), next: at + 1 };
+      const value = Number.parseInt(command.slice(at + 1, end), 16);
+      if (code === 120) return { text: String.fromCharCode(value), next: end };
+      if (value <= 0x10ffff) return { text: String.fromCodePoint(value), next: end };
+      return { text: command.slice(at - 1, end), next: end };
+    }
+    case 99: {
+      // cX
+      if (at + 1 >= limit) return { text: command.slice(at - 1, at + 1), next: at + 1 };
+      const ctrl = command.charCodeAt(at + 1);
+      const ch = ctrl === 63 ? "\x7f" : String.fromCharCode(ctrl & 0x1f);
+      return { text: ch, next: at + 2 };
+    }
+    default: {
+      if (code >= 48 && code <= 55) {
+        // 1 to 3 octal digits.
+        let end = at + 1;
+        while (end < limit && end - at < 3) {
+          const digit = command.charCodeAt(end);
+          if (digit < 48 || digit > 55) break;
+          end += 1;
+        }
+        const value = Number.parseInt(command.slice(at, end), 8) & 0xff;
+        return { text: String.fromCharCode(value), next: end };
+      }
+      return { text: command.slice(at - 1, at + 1), next: at + 1 };
+    }
+  }
+}
+
+function isHexCode(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+/**
+ * Strips inline shell expansions that can expand to nothing (`${…}`, `$(…)`,
+ * `$[…]`, backticks, brace expansions `{…, …}`, `$1`..`$9`, `$@`, `$*`, `$!`,
+ * `$VAR`) and optionally decodes `$'…'` ANSI-C quotes, in bounded O(n) steps.
+ */
+function stripExpansions(word: string, decodeAnsi = false): string {
+  if (!word.includes("$") && !word.includes("`") && !word.includes("{")) return word;
+  const parts: string[] = [];
+  let at = 0;
+  let from = 0;
+  let steps = word.length * 2;
+  while (at < word.length && steps > 0) {
+    steps -= 1;
+    const ch = word[at];
+    const next = word[at + 1];
+    if (decodeAnsi && ch === "$" && next === "'") {
+      parts.push(word.slice(from, at));
+      at += 2;
+      let seg = at;
+      while (at < word.length && steps > 0) {
+        steps -= 1;
+        const code = word.charCodeAt(at);
+        if (code === 39) break;
+        if (code === 92) {
+          parts.push(word.slice(seg, at));
+          const decoded = decodeAnsiEscape(word, at + 1, word.length);
+          parts.push(decoded.text);
+          at = decoded.next;
+          seg = at;
+          continue;
+        }
+        at += 1;
+      }
+      parts.push(word.slice(seg, at));
+      if (at < word.length) at += 1;
+      from = at;
+      continue;
+    }
+    if (ch === "$" && (next === "{" || next === "(" || next === "[")) {
+      const close = next === "{" ? "}" : next === "(" ? ")" : "]";
+      let depth = 1;
+      let to = at + 2;
+      while (to < word.length && depth > 0 && steps > 0) {
+        steps -= 1;
+        const c = word[to];
+        if (c === "\\") to += 2;
+        else {
+          if (c === next) depth += 1;
+          else if (c === close) depth -= 1;
+          to += 1;
+        }
+      }
+      if (depth === 0) {
+        parts.push(word.slice(from, at));
+        at = to;
+        from = to;
+        continue;
+      }
+    } else if (ch === "`") {
+      let to = at + 1;
+      while (to < word.length && word[to] !== "`" && steps > 0) {
+        steps -= 1;
+        to += word[to] === "\\" ? 2 : 1;
+      }
+      if (to < word.length && word[to] === "`") {
+        parts.push(word.slice(from, at));
+        at = to + 1;
+        from = at;
+        continue;
+      }
+    } else if (ch === "$" && next !== undefined) {
+      if (/[0-9@*!]/.test(next)) {
+        parts.push(word.slice(from, at));
+        at += 2;
+        from = at;
+        continue;
+      }
+      if (/[A-Za-z_]/.test(next)) {
+        let to = at + 2;
+        while (to < word.length && /[A-Za-z0-9_]/.test(word[to] as string)) to += 1;
+        parts.push(word.slice(from, at));
+        at = to;
+        from = to;
+        continue;
+      }
+    } else if (ch === "{") {
+      const close = word.indexOf("}", at + 1);
+      if (close !== -1 && word.slice(at + 1, close).includes(",")) {
+        parts.push(word.slice(from, at));
+        at = close + 1;
+        from = at;
+        continue;
+      }
+    }
+    at += 1;
+  }
+  if (parts.length === 0) return word;
+  parts.push(word.slice(from));
+  return parts.join("");
+}
+
 /** A line as `wordsInOrder` reads it: with every mark of `MARKS_TAKEN_OUT` taken out, and in small letters. */
 export function unmarkedLine(command: string): string {
   return command.replace(MARKS_TAKEN_OUT, "").toLowerCase();
+}
+
+/**
+ * `unmarkedLine` after decoding `$'…'` ANSI-C escapes and stripping inline
+ * expansions that can expand to nothing, so `g${X}it push` and `$'\x67it' push`
+ * still pass the fast pre-filter in `ruleDecision.ts`.
+ */
+export function strippedUnmarkedLine(command: string): string {
+  if (
+    !command.includes("${") &&
+    !command.includes("$(") &&
+    !command.includes("$[") &&
+    !command.includes("$'") &&
+    !command.includes("`") &&
+    !command.includes("{")
+  ) {
+    return "";
+  }
+  return unmarkedLine(stripExpansions(command, true));
 }
 
 /**
@@ -1274,8 +1475,55 @@ function isFdName(word: string, budget: ReadingBudget): boolean {
   return FD_NAME.test(word);
 }
 
-/** The words passed over before a command in the second reading: those of the first, and a group's braces. */
-const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}"];
+/**
+ * The commands in `COMMAND_RUNNERS` that execute commands read from their
+ * standard input (a pipe, here-document or here-string), as `bash <<E` and
+ * `echo 'git push' | bash` do, unlike `time` or `nohup`.
+ */
+const STDIN_COMMAND_RUNNERS: readonly string[] = [
+  "ash",
+  "bash",
+  "cmd",
+  "csh",
+  "dash",
+  "fish",
+  "ksh",
+  "parallel",
+  "powershell",
+  "pwsh",
+  "sh",
+  "tcsh",
+  "xargs",
+  "zsh",
+];
+
+/** Whether a command may execute commands supplied on stdin, directly or via a wrapper such as `sudo bash`. */
+function readsCommandsFromStdin(words: readonly string[]): boolean {
+  if (!startsWithRunner(words)) return false;
+  return words.some((word) => {
+    if (MAY_BE_ANYTHING.test(word)) return true;
+    if (STDIN_COMMAND_RUNNERS.includes(programOf(word))) return true;
+    const stripped = stripExpansions(word);
+    return (
+      stripped !== word && (stripped === "" || STDIN_COMMAND_RUNNERS.includes(programOf(stripped)))
+    );
+  });
+}
+
+/** Whether an unquoted here-document body contains a closed substitution or backtick that may run a command. */
+function mayExpandCommand(body: string): boolean {
+  return (
+    (body.includes("$(") && body.includes(")")) ||
+    (body.includes("${") && body.includes("}")) ||
+    (body.includes("$[") && body.includes("]")) ||
+    body.includes("`")
+  );
+}
+
+/**
+ * The words passed over before a command in the second reading: those of the first, a group's braces, and zsh's `-`.
+ */
+const WORDS_BEFORE_A_COMMAND: readonly string[] = [...CLAUSE_WORDS, "{", "}", "-"];
 
 /**
  * The shell's words after which bash 3.2 takes a `time` as its own word,
@@ -1318,8 +1566,16 @@ interface Frame {
    * and `#` in it, though a `;`, `&` or `|` ends it.
    */
   group: number;
-  /** What the next word is: one of the command's, a redirection's target, or a here-document's end. */
-  next: "word" | "target" | "here" | "here-tabs";
+  /** What the next word is: one of the command's, a redirection's target, a here-string, or a here-document's end. */
+  next: "word" | "target" | "here-string" | "here" | "here-tabs";
+  /** Here-strings attached to the current command (`<<<`), to read as lines if the command runs code or pipes into one. */
+  hereStrings: string[];
+  /** Here-documents begun by the current command. */
+  commandHeres: HereDoc[];
+  /** Arguments (and here-strings) of upstream commands in the current pipeline. */
+  pipeArgs: string[];
+  /** Here-documents begun by upstream commands in the current pipeline. */
+  pipeHeres: HereDoc[];
   /** What ends it: `)`, `]`, a backtick, or nothing for the line's own. */
   end: string;
   /** The subshells open in it, whose `)` does not end it. */
@@ -1382,6 +1638,10 @@ function frameAt(end: string, from: number, closeAt: number, limit: number, join
     quotedWord: false,
     group: 0,
     next: "word",
+    hereStrings: [],
+    commandHeres: [],
+    pipeArgs: [],
+    pipeHeres: [],
     end,
     open: 0,
     arithmeticTo: -1,
@@ -1698,7 +1958,7 @@ function zshHereAt(
 
 /** The shell's words after which a command begins, so a `case` after one begins a `case` command. */
 const WORDS_BEFORE_A_CASE: readonly string[] = WORDS_BEFORE_A_COMMAND.filter(
-  (word) => word !== "}",
+  (word) => word !== "}" && word !== "-",
 );
 
 /**
@@ -1993,9 +2253,14 @@ function wordsKey(words: readonly string[]): string {
  * `shellCommandWords`, inside as many quoted words after a program that runs
  * another. A command both readings find is kept once.
  */
-function readAsTheShell(command: string, inside: number, budget: ReadingBudget): string[][] {
-  const bash = readAs(command, "bash", budget);
-  const { commands, runLines } = bash;
+function readAsTheShell(
+  command: string,
+  inside: number,
+  budget: ReadingBudget,
+  hereBody = false,
+): string[][] {
+  const bash = readAs(command, "bash", budget, false, hereBody);
+  const { commands, runLines, hereBodies } = bash;
   const found = new Map<string, number[]>();
   /** Keeps where the commands from `from` on are, by their words. */
   const keep = (from: number) => {
@@ -2018,30 +2283,45 @@ function readAsTheShell(command: string, inside: number, budget: ReadingBudget):
     if (!lines) return;
     const known = new Set(runLines);
     for (const line of reading.runLines) if (!known.has(line)) runLines.push(line);
+    const knownHeres = new Set(hereBodies);
+    for (const body of reading.hereBodies) if (!knownHeres.has(body)) hereBodies.push(body);
   };
   keep(0);
   // Where a rule that models the shell's own reader changed a reading, the line is read without
   // it too, in case the shell does not do what it says (`quirks`). The words bash's such reading
   // would read again as lines are not, as each `bash -c "…$${"` inside another would double them.
-  if (bash.quirks) merge(readAs(command, "bash", budget, true), false);
+  if (bash.quirks) merge(readAs(command, "bash", budget, true, hereBody), false);
   if (bash.zshMayDiffer) {
-    const zsh = readAs(command, "zsh", budget);
+    const zsh = readAs(command, "zsh", budget, false, hereBody);
     const before = commands.length;
     merge(zsh);
     if (zsh.quirks) {
       keep(before);
-      merge(readAs(command, "zsh", budget, true));
+      merge(readAs(command, "zsh", budget, true, hereBody));
     }
   }
-  if (runLines.length > 0) {
+  if (runLines.length > 0 || hereBodies.length > 0) {
     // A line with words to read deeper than that is held back by its words in order, as one
     // too long to read.
     if (inside >= MOST_READINGS_INSIDE) throw new TooLongToRead();
     for (const line of runLines) {
       for (const words of readAsTheShell(line, inside + 1, budget)) commands.push(words);
     }
+    for (const body of hereBodies) {
+      for (const words of readAsTheShell(body, inside + 1, budget, true)) commands.push(words);
+    }
   }
   return commands;
+}
+
+/** A here-document begun on a line, tracked so its body can be read for substitutions or shell input. */
+interface HereDoc {
+  end: string;
+  tabs: boolean;
+  joins: Joins;
+  frame: Frame;
+  /** True when the command (or a downstream stage in its pipeline) runs commands from stdin, as `bash <<E` does. */
+  runner: boolean;
 }
 
 /** What one reading of a line finds. */
@@ -2049,10 +2329,12 @@ interface Reading {
   commands: string[][];
   /**
    * The words to read as lines of their own, after a program that runs
-   * another, and the text of a `$( )` in double quotes where bash ends it
-   * as it expands the word.
+   * another, piped into one, in its here-document or here-string, and the
+   * text of a `$( )` in double quotes where bash ends it as it expands the word.
    */
   runLines: string[];
+  /** Unquoted here-document bodies whose `$( )`, `$[ ]`, `${ }` and backticks expand and run. */
+  hereBodies: string[];
   /**
    * Whether zsh may read the line otherwise than bash: it holds a `${ }`,
    * arithmetic, an array's subscript, a `$$` before `{` or `[`, or one
@@ -2081,16 +2363,28 @@ interface Reading {
  * read as arithmetic, and bash's `$${` inside double quotes is read as `$`
  * and a `${ }`, and its `$$[` as `$$` and a plain `[` (`quirks`).
  */
-function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore = false): Reading {
+function readAs(
+  command: string,
+  shell: Shell,
+  budget: ReadingBudget,
+  asBefore = false,
+  hereBody = false,
+): Reading {
   const commands: string[][] = [];
   const runLines: string[] = [];
+  const hereBodies: string[] = [];
   let zshMayDiffer = false;
   let quirks = false;
   const ends: PartEnds = new Map();
   const zshEnds: ZshEnds = { parts: ends, noEnds: new Map() };
   /** The here-documents begun on the line, each with the `$( )`, `<( )` or backticks it was begun in. */
-  let heres: { end: string; tabs: boolean; joins: Joins; frame: Frame }[] = [];
-  const frames: Frame[] = [frameAt("", 0, -1, command.length, "none")];
+  let heres: HereDoc[] = [];
+  const root = frameAt(hereBody ? "}" : "", 0, -1, command.length, "none");
+  if (hereBody) {
+    root.quoted = true;
+    root.outerQuoted = true;
+  }
+  const frames: Frame[] = [root];
   let frame = frames[0] as Frame;
   let at = 0;
 
@@ -2124,14 +2418,18 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       frame.words.push(word);
       frame.again.push(wordAgain);
       passWord(word);
+    } else if (next === "here-string") {
+      if (wordAgain !== "") frame.hereStrings.push(wordAgain);
     } else if (next !== "target") {
       // Both shells join the lines of one whose end is not quoted before they compare each with it.
       const joins = quotedWord ? "none" : "odd";
-      heres.push({ end: word, tabs: next === "here-tabs", joins, frame });
+      const here: HereDoc = { end: word, tabs: next === "here-tabs", joins, frame, runner: false };
+      heres.push(here);
+      frame.commandHeres.push(here);
     }
   };
   /** Ends the command being read, and says whether a `time` that begins the next is the shell's own word. */
-  const endCommand = (timeWord = false) => {
+  const endCommand = (timeWord = false, piped = false) => {
     endWord();
     frame.next = "word";
     frame.redirected = false;
@@ -2146,21 +2444,56 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       words.push(word);
       again.push(frame.again[index] ?? word);
     }
+    const commandHeres = frame.commandHeres;
+    const hereStrings = frame.hereStrings;
     frame.words = [];
     frame.again = [];
+    frame.commandHeres = [];
+    frame.hereStrings = [];
     let first = 0;
     for (;;) {
       const word = words[first];
-      if (word === undefined) return;
+      if (word === undefined) {
+        if (!piped) {
+          frame.pipeArgs = [];
+          frame.pipeHeres = [];
+        }
+        return;
+      }
       if (!SETTING.test(word) && !WORDS_BEFORE_A_COMMAND.includes(word)) break;
       first += 1;
     }
     const found = words.slice(first);
+    const args = again.slice(first + 1);
     commands.push(found);
+    const runner = startsWithRunner(found);
+    const stdinRunner = readsCommandsFromStdin(found);
     // After a program that runs another, or a first word that may stand for one, each word with
-    // a blank in it may be a command of its own, as in `bash -c '…'` (`programStarts`).
-    if (programStarts(found) > 1) {
-      for (const word of again.slice(first + 1)) if (/\s/u.test(word)) runLines.push(word);
+    // a blank in it may be a command of its own, as in `bash -c '…'`. When the command reads
+    // commands from stdin, as `bash` or `sudo sh` does, its here-strings, here-documents and
+    // upstream pipeline arguments are read as lines too.
+    if (runner) {
+      for (const word of args) if (/\s/u.test(word)) runLines.push(word);
+    }
+    if (stdinRunner) {
+      for (const text of hereStrings) runLines.push(text);
+      for (const text of frame.pipeArgs) runLines.push(text);
+      for (const here of commandHeres) here.runner = true;
+      for (const here of frame.pipeHeres) here.runner = true;
+    }
+    if (piped) {
+      if (args.length === 1) {
+        const only = args[0] as string;
+        if (only !== "") frame.pipeArgs.push(only);
+      } else if (args.length > 1) {
+        for (const word of args) if (/\s/u.test(word)) frame.pipeArgs.push(word);
+        frame.pipeArgs.push(args.join(" "));
+      }
+      for (const text of hereStrings) frame.pipeArgs.push(text);
+      for (const here of commandHeres) frame.pipeHeres.push(here);
+    } else {
+      frame.pipeArgs = [];
+      frame.pipeHeres = [];
     }
   };
   /**
@@ -2421,9 +2754,12 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
     spend(budget, heres.length);
     const begun = heres.filter((here) => here.frame === frame);
     heres = heres.filter((here) => here.frame !== frame);
-    for (const { end, tabs, joins } of begun) {
+    for (const { end, tabs, joins, runner } of begun) {
+      const bodyStart = at;
+      let bodyEnd = at;
       let ended = false;
       while (at < frame.limit && !ended) {
+        const lineStart = at;
         const line = lineFrom(command, at, joins, budget);
         ended = (tabs ? line.text.replace(/^\t+/, "") : line.text) === end;
         let start = at;
@@ -2434,10 +2770,16 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
           at = start + end.length;
           ended = true;
         }
+        bodyEnd = ended ? lineStart : Math.min(at, frame.limit);
       }
       // Where bash ends a `$( )` or backticks among its lines, or in the one that ends it, zsh
       // ends it past them.
       if (frame.limit < command.length && (!ended || at > frame.limit)) zshMayDiffer = true;
+      const body = command.slice(bodyStart, Math.min(bodyEnd, frame.limit));
+      if (body.length > 0) {
+        if (runner) runLines.push(body);
+        else if (joins === "odd" && mayExpandCommand(body)) hereBodies.push(body);
+      }
     }
     // Where a `$( )` or backticks end, here-documents begun inside take no more lines.
     at = Math.min(at, frame.limit);
@@ -2543,7 +2885,7 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       frame.quotedWord = true;
       at += char === "$" ? 2 : 1;
     } else if (char === "$" && next === "'" && !plainQuote()) {
-      // ANSI-C quotes, in which a backslash keeps the character after it. The text between two
+      // ANSI-C quotes, decoding \xHH, octal, \u/\U, \t, \n, \', \\ and the rest. Text between
       // backslashes is taken whole, as one string, and each backslash costs a stop's steps.
       frame.quotedWord = true;
       at += 2;
@@ -2555,9 +2897,10 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
         if (code === 92) {
           spend(budget, STEPS_AT_A_STOP);
           parts.push(command.slice(from, at));
-          at += 1;
+          const decoded = decodeAnsiEscape(command, at + 1, frame.limit);
+          parts.push(decoded.text);
+          at = decoded.next;
           from = at;
-          if (at < frame.limit) at += 1;
           continue;
         }
         at += 1;
@@ -2608,8 +2951,9 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       at += 1;
       if (lines) skipHeres();
     } else if (char === ";" || char === "|" || (char === "&" && next !== ">")) {
-      endCommand(char !== "|" || next === "|" || command[at - 1] === "|");
-      at += 1;
+      const piped = char === "|" && next !== "|" && command[at - 1] !== "|";
+      endCommand(!piped, piped);
+      at += piped && next === "&" ? 2 : 1;
     } else if (char === "(" && frame.word !== undefined && frame.word !== "=" && shell === "zsh") {
       // zsh reads a `(` inside a word, though not the `=(` that runs a command, as part of it.
       add(char);
@@ -2679,7 +3023,7 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
       endWord();
       frame.redirected = true;
       if (command.startsWith("<<<", at)) {
-        frame.next = "target";
+        frame.next = "here-string";
         at += 3;
       } else if (command.startsWith("<<", at)) {
         const tabs = command[at + 2] === "-";
@@ -2713,8 +3057,8 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
     }
   }
   while (frames.length > 1) close(command.length);
-  endCommand();
-  return { commands, runLines, zshMayDiffer, quirks };
+  if (!hereBody) endCommand();
+  return { commands, runLines, hereBodies, zshMayDiffer, quirks };
 }
 
 /** What ends a rule's command that matches every command beginning with its words. */
@@ -2781,9 +3125,14 @@ function inOrder(wanted: readonly string[], words: readonly string[], from: numb
  */
 function namesProgram(word: string, name: string): boolean {
   const reach = name.length + 5;
-  if (word.length <= reach) return programOf(word) === name;
-  const end = word.slice(-reach);
-  return end.includes("/") && programOf(end) === name;
+  const matches = (candidate: string) => {
+    if (candidate.length <= reach) return programOf(candidate) === name;
+    const end = candidate.slice(-reach);
+    return end.includes("/") && programOf(end) === name;
+  };
+  if (matches(word)) return true;
+  const stripped = stripExpansions(word);
+  return stripped !== word && matches(stripped);
 }
 
 /** Whether the rule's command is the command that begins at `start`, read loosely. */
@@ -2848,15 +3197,26 @@ export function looselyMatches(
 }
 
 /**
+ * Whether a command begins with a runner or a word that may expand to nothing
+ * or to a runner (`MAY_BE_ANYTHING`, `COMMAND_RUNNERS`, or a brace/variable
+ * expansion such as `{,}` or `su${X}do`).
+ */
+function startsWithRunner(words: readonly string[]): boolean {
+  const [first] = words;
+  if (first === undefined) return false;
+  if (MAY_BE_ANYTHING.test(first) || runsAnotherCommand(first)) return true;
+  const stripped = stripExpansions(first);
+  return stripped !== first && (stripped === "" || runsAnotherCommand(stripped));
+}
+
+/**
  * Where a command's program can be, for `looselyMatches`: in any word before
  * the one this returns. That is its first word, or any word when the first
  * runs another command or may stand for anything (`MAY_BE_ANYTHING`).
  */
 export function programStarts(words: readonly string[]): number {
-  const [first] = words;
-  return first !== undefined && !MAY_BE_ANYTHING.test(first) && !runsAnotherCommand(first)
-    ? 1
-    : words.length;
+  if (words.length === 0) return 0;
+  return startsWithRunner(words) ? words.length : 1;
 }
 
 /**
@@ -2900,15 +3260,25 @@ export interface CommandsByProgram {
 export function commandsByProgram(commands: readonly (readonly string[])[]): CommandsByProgram {
   const placed = commands.map((words) => ({ words, starts: programStarts(words) }));
   const byName = new Map<string, { command: PlacedCommand; start: number }[]>();
+  const indexName = (
+    name: string | undefined,
+    named: Set<string>,
+    command: PlacedCommand,
+    start: number,
+  ) => {
+    if (name === undefined || named.has(name)) return;
+    named.add(name);
+    const found = byName.get(name);
+    if (found === undefined) byName.set(name, [{ command, start }]);
+    else found.push({ command, start });
+  };
   for (const command of placed) {
     const named = new Set<string>();
     for (let start = 0; start < command.starts; start += 1) {
-      const name = shortProgramOf(command.words[start] as string);
-      if (name === undefined || named.has(name)) continue;
-      named.add(name);
-      const found = byName.get(name);
-      if (found === undefined) byName.set(name, [{ command, start }]);
-      else found.push({ command, start });
+      const word = command.words[start] as string;
+      indexName(shortProgramOf(word), named, command, start);
+      const stripped = stripExpansions(word);
+      if (stripped !== word) indexName(shortProgramOf(stripped), named, command, start);
     }
   }
   return { commands: placed, byName };
