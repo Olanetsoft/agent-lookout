@@ -166,11 +166,14 @@ export function waitMoves(
   sessions: readonly Pick<Session, "id" | "name" | "status">[],
   reported: ReportedStatuses,
   at: number,
+  canEnd: (session: Pick<Session, "id" | "name" | "status">) => boolean = () => false,
 ): SessionEvent[] {
   const moves: SessionEvent[] = [];
   for (const session of sessions) {
     const said = reported.get(session.id);
-    const ended = said === "needs-you" && session.status === "finished";
+    const ended =
+      said === "needs-you" &&
+      (session.status === "finished" || (session.status !== "needs-you" && canEnd(session)));
     const began = said === "finished" && session.status === "needs-you";
     if (!ended && !began) continue;
     reported.set(session.id, session.status);

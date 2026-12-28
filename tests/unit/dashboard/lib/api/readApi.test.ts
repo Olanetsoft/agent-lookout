@@ -600,6 +600,25 @@ test("the parts of a source that were not read are kept, as many as the parts th
   expect(read(many)?.notRead).toHaveLength(65);
 });
 
+test("whether a source or its parts can miss waits is kept", () => {
+  expect(readSource({ id: "claude-code", state: "ok", missesWaits: true }, T)?.missesWaits).toBe(
+    true,
+  );
+  expect(readSource({ id: "claude-code", state: "ok", missesWaits: false }, T)).not.toHaveProperty(
+    "missesWaits",
+  );
+  expect(
+    readSource(
+      {
+        id: "remote:devbox",
+        state: "ok",
+        partsMissWaits: ["remote:devbox:autohand-code:"],
+      },
+      T,
+    )?.partsMissWaits,
+  ).toEqual(["remote:devbox:autohand-code:"]);
+});
+
 test("what a source can report is kept whole, or not at all, so no cell is a guess", () => {
   const capabilities = {
     "working-and-idle": { level: "yes" },

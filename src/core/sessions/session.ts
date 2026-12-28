@@ -728,6 +728,19 @@ export interface SourceHealth {
    */
   basis?: string;
   /**
+   * True when this answer's own way of reading (`basis`) can miss a wait that
+   * another way of this source sees and show another status instead, such as
+   * Autohand Code without heartbeats or Claude Code's registry without its
+   * command feed.
+   */
+  missesWaits?: boolean;
+  /**
+   * The start of the ids of the sessions of each part whose current way of
+   * reading can miss a wait (`missesWaits`), for a source read in parts such
+   * as another computer.
+   */
+  partsMissWaits?: string[];
+  /**
    * The way each part of a source was read, by the start of the ids its
    * sessions have, for a source read in parts that can each fail alone. Each
    * part is compared apart, only with its own last answer read the same way,
@@ -796,6 +809,8 @@ export interface ReadWays {
   keys: string[];
   /** The key of the way the session with this id was read. */
   keyOf(sessionId: string): string;
+  /** Whether the way named by `key` can miss a wait and show working, idle or unknown instead. */
+  missesWaits(key: string): boolean;
 }
 
 /**
@@ -805,9 +820,12 @@ export interface ReadWays {
  * sessions are compared under: each of another machine's sources, or each
  * Hermes Agent profile.
  */
-export function readWays(source: Pick<SourceHealth, "basis" | "parts">): ReadWays {
+export function readWays(
+  source: Pick<SourceHealth, "basis" | "parts" | "missesWaits" | "partsMissWaits">,
+): ReadWays {
   const basis = source.basis ?? "";
   const parts = Object.entries(source.parts ?? {});
+  const partMisses = source.partsMissWaits ?? [];
   // A newline is in no basis, so no part's key is ever a source's own.
   const keyFor = ([start, way]: [string, string]) => `${start}${PART_KEY_MARK}${way}`;
   return {
@@ -815,6 +833,12 @@ export function readWays(source: Pick<SourceHealth, "basis" | "parts">): ReadWay
     keyOf(sessionId) {
       const part = parts.find(([start]) => sessionId.startsWith(start));
       return part ? keyFor(part) : basis;
+    },
+    missesWaits(key) {
+      const mark = key.indexOf(PART_KEY_MARK);
+      if (mark === -1) return source.missesWaits === true;
+      const start = key.slice(0, mark);
+      return partMisses.some((prefix) => start.startsWith(prefix));
     },
   };
 }

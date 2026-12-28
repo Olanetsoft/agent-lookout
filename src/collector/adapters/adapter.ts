@@ -174,6 +174,14 @@ export interface AdapterResult {
    * cannot say, a session is read from its log as an open one is.
    */
   basis?: string;
+  /**
+   * True when this poll's `basis` can miss a wait that another way of reading
+   * this source sees, and report the waiting session in another status
+   * instead (working, idle or unknown). A way marked so does not end a wait it
+   * has not itself seen waiting when it lists the session in one of those
+   * statuses.
+   */
+  missesWaits?: boolean;
 }
 
 /**

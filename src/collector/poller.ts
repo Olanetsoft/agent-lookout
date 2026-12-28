@@ -245,6 +245,8 @@ interface FollowedWait {
   unseen: boolean;
   /** No event kept began it: it counts only as it is listed waiting. */
   found: boolean;
+  /** Ways that may miss waits (`missesWaits`) that have listed this session waiting during this wait. */
+  seenWaiting: Set<string>;
 }
 
 /** What the poller remembers about one source between polls. */
@@ -372,6 +374,8 @@ function followWaits(
       continue;
     }
     listed.add(session.id);
+    const seenWaiting = new Set(wait?.seenWaiting);
+    if (session.status === "needs-you" && ways.missesWaits(way)) seenWaiting.add(way);
     if (!wait || wait.unseen || wait.way !== way) {
       const began = wait?.unseen ? beganOutOfSight(session, wait.lastListed) : null;
       sightings.push({
@@ -382,7 +386,14 @@ function followWaits(
         ...(began !== null && { began }),
       });
     }
-    waits.set(session.id, { name: session.name, way, lastListed: at, unseen: false, found });
+    waits.set(session.id, {
+      name: session.name,
+      way,
+      lastListed: at,
+      unseen: false,
+      found,
+      seenWaiting,
+    });
   }
   for (const [id, wait] of waits) {
     if (reported.get(id) !== "needs-you" || at - wait.lastListed > LEDGER_KEPT_MS) {
@@ -423,6 +434,29 @@ function endsWaitUnseen(
   return event.kind === "ended" && wait !== undefined && wait.way !== way;
 }
 
+/** Whether `way` can prove that a session in `wait` moved on to working, idle or unknown. */
+function canEndWait(way: string, ways: ReadWays, wait: FollowedWait | undefined): boolean {
+  return !ways.missesWaits(way) || (wait?.seenWaiting.has(way) ?? false);
+}
+
+/**
+ * Whether an event from `way`'s own diff would end an open wait by a status
+ * that `way` can show for a waiting session (`missesWaits`), when `way` has
+ * not seen this wait waiting.
+ */
+function endsWaitBlindly(
+  event: SessionEvent,
+  way: string,
+  ways: ReadWays,
+  reported: ReportedStatuses,
+  waits: ReadonlyMap<string, FollowedWait>,
+): boolean {
+  if (event.kind === "ended") return false;
+  if (reported.get(event.sessionId) !== "needs-you") return false;
+  if (event.to === "needs-you" || event.to === "finished" || event.to === "failed") return false;
+  return !canEndWait(way, ways, waits.get(event.sessionId));
+}
+
 /** A move out of a wait, marked with where sight of its session was lost, when it was. */
 function withLastSeen(event: SessionEvent, lastSeen: number | undefined): SessionEvent {
   if (lastSeen === undefined || event.from !== "needs-you" || event.to === "needs-you") {
@@ -454,6 +488,7 @@ function takeUpWait(
     lastListed,
     unseen: true,
     found: false,
+    seenWaiting: new Set(),
   });
   return listed || sighting.lastSeen !== undefined
     ? []
@@ -618,6 +653,7 @@ export function createPoller(options: PollerOptions): Poller {
     const sources: SourceHealth[] = results.map((result, index) => ({
       ...result.health,
       ...(result.basis !== undefined && { basis: result.basis }),
+      ...(result.missesWaits && { missesWaits: true }),
       ...declared(adapters[index] as Adapter),
     }));
     // Asked now, after every source was read, so an answer given while this
@@ -630,7 +666,12 @@ export function createPoller(options: PollerOptions): Poller {
     results.forEach((result, index) => {
       // Each way this poll was read, with its sessions: one, or for another
       // machine one for each of its sources that says how it was read.
-      const ways = readWays({ basis: result.basis, parts: result.health.parts });
+      const ways = readWays({
+        basis: result.basis,
+        parts: result.health.parts,
+        missesWaits: result.missesWaits || result.health.missesWaits,
+        partsMissWaits: result.health.partsMissWaits,
+      });
       const { state } = result.health;
       const id = (adapters[index] as Adapter).id;
       // A source that is gone says nothing of its sessions, and is measured
@@ -663,9 +704,17 @@ export function createPoller(options: PollerOptions): Poller {
           const { sighting } = session;
           if (!sighting) continue;
           const status = listed.get(session.id);
-          // Still waiting, or left out by a way that has no say in its wait.
+          const way = ways.keyOf(session.id);
+          // Still waiting, left out by a way that has no say in its wait, or
+          // listed in another non-terminal status by a fallback that misses waits.
           const goesOn = status === undefined && !ways.keys.includes(sighting.way);
-          if (status === "needs-you" || goesOn) {
+          const blind =
+            status !== undefined &&
+            status !== "finished" &&
+            status !== "failed" &&
+            ways.missesWaits(way) &&
+            way !== sighting.way;
+          if (status === "needs-you" || goesOn || blind) {
             const seen = status !== undefined;
             sightings.push(...takeUpWait(remembered, session, sighting, startedAt, at, seen));
           }
@@ -727,7 +776,9 @@ export function createPoller(options: PollerOptions): Poller {
           // A change seen while another way of reading was in use shows up again
           // here, against this way's older poll. It is reported only once.
           const diff = diffSessions(previous, [...sessions, ...kept], at).filter(
-            (event) => !endsWaitUnseen(event, way, waits),
+            (event) =>
+              !endsWaitUnseen(event, way, waits) &&
+              !endsWaitBlindly(event, way, ways, reported, waits),
           );
           moves.push(...withoutRepeats(diff, reported));
         } else {
@@ -743,17 +794,26 @@ export function createPoller(options: PollerOptions): Poller {
           const held = waitsLastListedBy(way, waits);
           const ids = new Set(held.map((session) => session.id));
           const listed = sessions.filter((session) => ids.has(session.id));
-          moves.push(...withoutRepeats(diffSessions(held, listed, at), reported));
+          const diff = diffSessions(held, listed, at).filter(
+            (event) => !endsWaitBlindly(event, way, ways, reported, waits),
+          );
+          moves.push(...withoutRepeats(diff, reported));
         }
         // Whichever branch that was, a wait begins and ends in the log. A way
         // that lists every session as finished, as when an agent is closed,
-        // shows no change on its baseline or against its own older poll. A
-        // wait that was answered is no news here either.
+        // shows no change on its baseline or against its own older poll. So
+        // does a way that can see waits when it lists a session moved on after
+        // only a fallback saw the wait. A wait that was answered is no news.
         moves.push(
           ...waitMoves(
             sessions.filter((session) => !answered.has(session.id)),
             reported,
             at,
+            (session) => {
+              if (session.status === "failed") return true;
+              const wait = waits.get(session.id);
+              return wait !== undefined && !wait.found && canEndWait(way, ways, wait);
+            },
           ),
         );
         // What a waiting session is asking belongs to its wait. A baseline can

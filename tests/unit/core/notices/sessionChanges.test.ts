@@ -1435,6 +1435,85 @@ describe("sessionChanges: what happened to each session", () => {
       });
     });
 
+    describe("a fallback that misses waits", () => {
+      const asking = (status: SessionStatus = "needs-you") =>
+        withStatus(B, status, { name: "billing-webhooks" });
+      const blind = (sessions: Session[]): SessionsSnapshot =>
+        snapshot(sessions, [{ ...source("claude-code"), basis: "registry", missesWaits: true }]);
+
+      test("listing a waiting session as working or idle keeps the wait open and sends no second notice on return", () => {
+        const first = sessionChanges(EMPTY_CHANGE_MEMORY, readAs("registry+feed", [working(B)]));
+        const started = sessionChanges(first.memory, readAs("registry+feed", [asking()]));
+        expect(said(started.changes)).toEqual([["needs-you", B]]);
+
+        const during = sessionChanges(started.memory, blind([working(B)]));
+        expect(during.changes).toEqual([]);
+        expect(during.stopped).toEqual([]);
+
+        const moved = sessionChanges(during.memory, blind([withStatus(B, "idle")]));
+        expect(moved.changes).toEqual([]);
+        expect(moved.stopped).toEqual([]);
+
+        const back = sessionChanges(moved.memory, readAs("registry+feed", [asking()]));
+        expect(back.changes).toEqual([]);
+        expect(back.stopped).toEqual([]);
+      });
+
+      test("when the main way then leaves the session out, channels hold ended back just as the log does", () => {
+        expect(
+          saidOver(
+            readAs("registry+feed", [working(B)]),
+            readAs("registry+feed", [asking()]),
+            blind([working(B)]),
+            readAs("registry+feed", []),
+            blind([]),
+          ),
+        ).toEqual([
+          ["needs-you", B],
+          ["ended", B],
+        ]);
+
+        // Leaving it out in main alone sends no ended while the fallback last listed it.
+        expect(
+          saidOver(
+            readAs("registry+feed", [working(B)]),
+            readAs("registry+feed", [asking()]),
+            blind([working(B)]),
+            readAs("registry+feed", []),
+          ),
+        ).toEqual([["needs-you", B]]);
+      });
+
+      test("a wait only the fallback saw stops when the main way lists it moved on", () => {
+        const baseline = sessionChanges(EMPTY_CHANGE_MEMORY, readAs("registry+feed", [working(B)]));
+        const fbBase = sessionChanges(baseline.memory, blind([working(B)]));
+        const started = sessionChanges(fbBase.memory, blind([asking()]));
+        expect(said(started.changes)).toEqual([["needs-you", B]]);
+
+        const movedOn = sessionChanges(started.memory, readAs("registry+feed", [working(B)]));
+        expect(movedOn.stopped).toEqual([B]);
+        expect(movedOn.changes).toEqual([]);
+      });
+
+      test("a wait the fallback itself saw stops when that fallback lists it working", () => {
+        const fbBase = sessionChanges(EMPTY_CHANGE_MEMORY, blind([working(B)]));
+        const started = sessionChanges(fbBase.memory, blind([asking()]));
+        expect(said(started.changes)).toEqual([["needs-you", B]]);
+
+        const movedOn = sessionChanges(started.memory, blind([working(B)]));
+        expect(movedOn.stopped).toEqual([B]);
+      });
+
+      test("listing a waiting session finished still stops the wait and announces finish", () => {
+        const first = sessionChanges(EMPTY_CHANGE_MEMORY, blind([working(B)]));
+        const main = sessionChanges(first.memory, readAs("registry+feed", [working(B)]));
+        const started = sessionChanges(main.memory, readAs("registry+feed", [asking()]));
+        const done = sessionChanges(started.memory, blind([withStatus(B, "finished")]));
+        expect(done.stopped).toEqual([B]);
+        expect(said(done.changes)).toEqual([["finished", B]]);
+      });
+    });
+
     test("the first answer read another way is a baseline, whatever it lacks or holds", () => {
       expect(
         saidOver(
