@@ -109,7 +109,7 @@ describe.each(["dark", "light"] as const)("in the %s theme", (theme) => {
     await expect.element(value).toBeVisible();
     expect(row.querySelector("dt")?.textContent).toBe("Tokens");
     expect(shown(value)).toBe("182,431 in, 9,120 out");
-    expect(note.textContent).toBe("Newest reply · 141,002 of the input from a cache");
+    expect(note.textContent).toBe("Newest reply, 141,002 of the input from a cache");
 
     // Figures in the sans, never the mono, which is for literal strings.
     const dd = row.querySelector("dd") as HTMLElement;
@@ -134,7 +134,7 @@ test("a screen reader hears the counts as tokens, with what they are of", async 
   const { row, value } = await renderFact(COUNTED);
   expect(heard(value)).toBe("182,431 tokens in, 9,120 tokens out");
   expect(heard(row.querySelector("dd") as Element)).toBe(
-    "182,431 tokens in, 9,120 tokens outNewest reply · 141,002 of the input from a cache",
+    "182,431 tokens in, 9,120 tokens outNewest reply, 141,002 of the input from a cache",
   );
   // The words for the ear take no room on screen.
   const hidden = value.querySelector(".sr-only") as HTMLElement;
@@ -155,7 +155,7 @@ test("a Claude Code session's counts are the ones its last-message answer gave, 
   });
   expect(shown(value)).toBe("63,478 in, 1,244 out");
   expect(heard(value)).toBe("63,478 tokens in, 1,244 tokens out");
-  expect(note.textContent).toBe("Newest reply · 61,090 of the input from a cache");
+  expect(note.textContent).toBe("Newest reply, 61,090 of the input from a cache");
   expect(row.querySelector("[aria-live], [role='status']")).toBeNull();
 });
 

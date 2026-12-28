@@ -409,7 +409,7 @@ test("with two tools found, the hero names the session's tool beside where it ru
 
   expect(part(place, "agent").textContent).toBe("Claude Code");
   // Read as "demo in VS Code, Claude Code"; the dot between them is only on screen.
-  expect(place.textContent).toBe("demo in VS Code, ·Claude Code");
+  expect(place.textContent).toBe("demo in VS Code, Claude Code");
   // A tool that was not found is not a second tool.
   await screen.rerender(
     <HeroPanel
@@ -659,9 +659,9 @@ test("where a session runs leaves out an app that is not known, in the longest w
     (row) => part(row, "place"),
   );
 
-  // "storefront on checkout-flow · my-agent", read as "on branch checkout-flow, my-agent".
-  expect(lead?.textContent).toBe("storefront on branch checkout-flow, ·my-agent");
-  expect(later?.textContent).toBe("billing-webhooks, ·my-agent");
+  // "storefront on checkout-flow, my-agent", read as "on branch checkout-flow, my-agent".
+  expect(lead?.textContent).toBe("storefront on branch checkout-flow, my-agent");
+  expect(later?.textContent).toBe("billing-webhooks, my-agent");
   for (const place of [lead!, later!]) {
     expect(part(place, "app")).toBeNull();
     expect(part(place, "agent").textContent).toBe("my-agent");

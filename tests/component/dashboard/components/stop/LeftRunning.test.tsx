@@ -159,9 +159,9 @@ test.each([375, 1280] as const)(
     ]);
     // Shown short, and read out in words.
     expect(rows().map((row) => row.querySelector('[data-part="place"]')?.textContent)).toEqual([
-      "project-2 · VS Code · idle 3didle 3 days",
-      "project-4 · Desktop app · idle 2didle 2 days",
-      "project-1 · VS Code · idle 1didle 1 day",
+      "project-2, VS Code, idle 3didle 3 days",
+      "project-4, Desktop app, idle 2didle 2 days",
+      "project-1, VS Code, idle 1didle 1 day",
     ]);
     // The one in the desktop app says only to stop it there: its details say why.
     expect(rows()[1]?.querySelector('[data-part="desktop"]')?.textContent).toBe(
@@ -352,9 +352,9 @@ test("End sends each ticked session with the moment its idle began, then says wh
     "ended",
   );
   expect(rows().map((row) => row.querySelector('[data-part="place"]')?.textContent)).toEqual([
-    "project-2 · VS Code · idle 3didle 3 days",
-    "project-4 · Desktop app · idle 2didle 2 days",
-    "project-1 · VS Code",
+    "project-2, VS Code, idle 3didle 3 days",
+    "project-4, Desktop app, idle 2didle 2 days",
+    "project-1, VS Code",
   ]);
   // Two are still left running.
   await expect.element(page.getByRole("heading", { name: "Left running 2" })).toBeVisible();

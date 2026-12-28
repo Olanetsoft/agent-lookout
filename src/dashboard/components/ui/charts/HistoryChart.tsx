@@ -229,8 +229,21 @@ export function HistoryChart({
               fill='none'
               stroke='currentColor'
               strokeWidth={2}
-              strokeLinecap='round'
-              strokeLinejoin='round'
+              strokeLinecap='square'
+              strokeLinejoin='miter'
+            />
+          ))}
+          {geometry.isolated.map((isolatedPoint, index) => (
+            <rect
+              key={index}
+              data-part='isolated-point'
+              x={isolatedPoint.x - 3}
+              y={isolatedPoint.y - 3}
+              width={6}
+              height={6}
+              fill='currentColor'
+              stroke='var(--glass-float)'
+              strokeWidth={1.5}
             />
           ))}
 
@@ -263,10 +276,12 @@ export function HistoryChart({
                 shapeRendering='crispEdges'
               />
               {reading && (
-                <circle
-                  cx={x}
-                  cy={yOf(Math.min(reading.value, axis.ceiling))}
-                  r={4.5}
+                <rect
+                  data-part='reading-mark'
+                  x={x - 4}
+                  y={yOf(Math.min(reading.value, axis.ceiling)) - 4}
+                  width={8}
+                  height={8}
                   fill='currentColor'
                   stroke='var(--glass-float)'
                   strokeWidth={2}

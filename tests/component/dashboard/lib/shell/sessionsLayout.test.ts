@@ -3,13 +3,28 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   keepSessionsLayout,
   readSessionsLayout,
+  readSessionsLayoutFromUrl,
+  SESSIONS_LAYOUT_PARAM,
   SESSIONS_LAYOUT_STORAGE_KEY,
 } from "@dashboard/lib/shell/sessionsLayout";
 
-// Runs in the component project because the choice lives in localStorage.
+// Runs in the component project because the choice lives in the URL and localStorage.
+
+function clearUrlLayout() {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has(SESSIONS_LAYOUT_PARAM)) return;
+  params.delete(SESSIONS_LAYOUT_PARAM);
+  const query = params.toString();
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+  );
+}
 
 afterEach(() => {
   localStorage.removeItem(SESSIONS_LAYOUT_STORAGE_KEY);
+  clearUrlLayout();
 });
 
 /** Makes local storage throw on every write, and on reads too when asked. */
@@ -25,14 +40,30 @@ function blockStorage({ reads }: { reads: boolean }) {
   };
 }
 
-test("the choice is kept under agent-lookout-sessions-layout, and the list is the default", () => {
+test("the choice is kept in the URL and under agent-lookout-sessions-layout, and the list is the default", () => {
   expect(SESSIONS_LAYOUT_STORAGE_KEY).toBe("agent-lookout-sessions-layout");
   expect(readSessionsLayout()).toBe("list");
 
   keepSessionsLayout("board");
 
   expect(localStorage.getItem(SESSIONS_LAYOUT_STORAGE_KEY)).toBe("board");
+  expect(new URLSearchParams(window.location.search).get(SESSIONS_LAYOUT_PARAM)).toBe("board");
   expect(readSessionsLayout()).toBe("board");
+
+  keepSessionsLayout("list");
+  expect(new URLSearchParams(window.location.search).get(SESSIONS_LAYOUT_PARAM)).toBeNull();
+  expect(readSessionsLayout()).toBe("list");
+});
+
+test("the URL layout parameter overrides stored layout and ignores invalid values", () => {
+  localStorage.setItem(SESSIONS_LAYOUT_STORAGE_KEY, "list");
+  window.history.replaceState(null, "", `${window.location.pathname}?layout=board`);
+  expect(readSessionsLayoutFromUrl()).toBe("board");
+  expect(readSessionsLayout()).toBe("board");
+
+  window.history.replaceState(null, "", `${window.location.pathname}?layout=invalid`);
+  expect(readSessionsLayoutFromUrl()).toBeNull();
+  expect(readSessionsLayout()).toBe("list");
 });
 
 test("the list by repository is kept as repositories, and anything else stored is the list", () => {
@@ -40,6 +71,7 @@ test("the list by repository is kept as repositories, and anything else stored i
   expect(localStorage.getItem(SESSIONS_LAYOUT_STORAGE_KEY)).toBe("repositories");
   expect(readSessionsLayout()).toBe("repositories");
 
+  clearUrlLayout();
   for (const kept of ["repos", "Repositories", "list,board", ""]) {
     localStorage.setItem(SESSIONS_LAYOUT_STORAGE_KEY, kept);
     expect(readSessionsLayout(), kept).toBe("list");

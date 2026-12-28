@@ -403,8 +403,8 @@ test("a machine that is not connected is said after the sentence, in its short f
   );
   expect(status).toEqual({
     key: "watching",
-    text: "Watching 1 session from Claude Code and Codex · devbox not connected",
-    short: "1 session · devbox not connected",
+    text: "Watching 1 session from Claude Code and Codex; devbox not connected",
+    short: "1 session, devbox not connected",
     fact: { text: "checked 2s ago", ticking: true },
   });
   expect(
@@ -415,8 +415,8 @@ test("a machine that is not connected is said after the sentence, in its short f
     ),
   ).toMatchObject({
     key: "none-running",
-    text: "Watching Claude Code, no sessions running · devbox and gpu not connected",
-    short: "No sessions · devbox and gpu not connected",
+    text: "Watching Claude Code, no sessions running; devbox and gpu not connected",
+    short: "No sessions, devbox and gpu not connected",
   });
   // With no tool on this computer, the machine is the whole sentence.
   expect(
@@ -427,7 +427,7 @@ test("a machine that is not connected is said after the sentence, in its short f
     ),
   ).toMatchObject({
     key: "not-found",
-    text: "Claude Code was not found · devbox not connected",
+    text: "Claude Code was not found; devbox not connected",
   });
   expect(statusSentence("live", { sources: [devbox("unavailable")], sessions: [] }, NOW)).toEqual({
     key: "not-found",

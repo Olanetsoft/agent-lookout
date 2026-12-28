@@ -152,9 +152,16 @@ function Row({
               </Badge>
             )}
           </div>
-          <p data-part='place' className='text-caption leading-tight text-ink-secondary'>
-            {place.join(" · ")}
-            {place.length > 0 && idleKnown && " · "}
+          <p
+            data-part='place'
+            className='flex flex-wrap items-baseline gap-x-3 gap-y-px text-caption leading-tight text-ink-secondary'
+          >
+            {place.map((part, index) => (
+              <span key={index}>
+                {part}
+                {(index < place.length - 1 || idleKnown) && <span className='sr-only'>, </span>}
+              </span>
+            ))}
             {idleKnown && (
               <span className='tabular-nums'>
                 <span aria-hidden>idle {formatShortDuration(one.idleMs)}</span>

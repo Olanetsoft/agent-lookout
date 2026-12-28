@@ -242,15 +242,7 @@ function Place({
       )}
       {agent !== undefined && (
         <>
-          {where && (
-            <>
-              {/* Read as "in VS Code, Codex". On screen the two are set apart by a dot. */}
-              <span className='sr-only'>, </span>
-              <span aria-hidden className='mx-1.5'>
-                ·
-              </span>
-            </>
-          )}
+          {where && ", "}
           <span data-part='agent'>{agent}</span>
         </>
       )}

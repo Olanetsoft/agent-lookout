@@ -44,6 +44,12 @@ export interface StepSpan {
   width: number;
 }
 
+/** One isolated sample, not wide enough to draw as a horizontal run. */
+export interface StepPoint {
+  x: number;
+  y: number;
+}
+
 /** A stretch of time that was measured without a break. */
 export interface StepRun {
   /** Where the line for this run starts and ends, in epoch milliseconds. */
@@ -58,6 +64,8 @@ export interface StepGeometry {
   lines: string[];
   /** The same runs closed down to the floor, for a faint fill. */
   areas: string[];
+  /** Single-sample runs that have zero horizontal span and need a point mark. */
+  isolated: StepPoint[];
   /** Stretches of the window with no measurement. */
   unmeasured: StepSpan[];
   /** Lowest and highest value in the window, or null when nothing was measured. */
@@ -91,6 +99,7 @@ export function buildSteps(
     return {
       lines: [],
       areas: [],
+      isolated: [],
       unmeasured: [{ x: frame.left, width }],
       range: null,
       runs: [],
@@ -120,6 +129,7 @@ export function buildSteps(
 
   const lines: string[] = [];
   const areas: string[] = [];
+  const isolated: StepPoint[] = [];
   const covered: StepSpan[] = [];
   const runs: StepRun[] = [];
 
@@ -134,8 +144,9 @@ export function buildSteps(
     const toAt = index === groups.length - 1 && end - last.at <= gapMs ? end : last.at;
     const from = xOf(fromAt);
     const to = xOf(toAt);
+    const firstY = yOf(first.value);
 
-    let path = `M${from} ${yOf(first.value)}`;
+    let path = `M${from} ${firstY}`;
     let current = first.value;
     for (const sample of group) {
       if (sample.value === current) continue;
@@ -146,6 +157,7 @@ export function buildSteps(
 
     lines.push(path);
     areas.push(`${path}V${frame.bottom}H${from}Z`);
+    if (from === to) isolated.push({ x: from, y: firstY });
     covered.push({ x: from, width: to - from });
     runs.push({ from: fromAt, to: toAt, samples: group });
   });
@@ -163,7 +175,7 @@ export function buildSteps(
     unmeasured.push({ x: round(cursor), width: round(frame.right - cursor) });
   }
 
-  return { lines, areas, unmeasured, range: { min, max }, runs };
+  return { lines, areas, isolated, unmeasured, range: { min, max }, runs };
 }
 
 /**

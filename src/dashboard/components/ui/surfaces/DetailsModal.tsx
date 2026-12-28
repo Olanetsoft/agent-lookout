@@ -82,7 +82,7 @@ export function DetailsModal({
           data-state={open ? "open" : "closed"}
           className='fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in'
         />
-        <Dialog.Overlay className='fixed inset-0 z-50 overflow-y-auto px-4 pt-[6vh] pb-24 data-[state=closed]:animate-fade-out'>
+        <Dialog.Overlay className='thin-scroll fixed inset-0 z-50 overflow-y-auto px-4 pt-[6vh] pb-24 data-[state=closed]:animate-fade-out'>
           <Dialog.Content
             data-slot='details-modal'
             className={cn(

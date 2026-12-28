@@ -1840,17 +1840,11 @@ test("at the width of a phone the tool leads the line under the name, and neithe
     expect(agent.scrollWidth, what).toBeLessThanOrEqual(agent.clientWidth);
     const status = line.querySelector('[data-part="status"]') as HTMLElement;
     expect(status.scrollWidth, what).toBeLessThanOrEqual(status.clientWidth);
-    // The dot between them shows only when they share a line.
-    const dot = line.querySelector('[data-part="dot"]') as HTMLElement;
-    const shared =
-      Math.abs(status.getBoundingClientRect().top - agent.getBoundingClientRect().top) < 2;
-    const dotShown = dot.getBoundingClientRect().left >= line.getBoundingClientRect().left;
-    expect(dotShown, what).toBe(shared);
   }
   const busy = rowOf(screen.container, "codex-busy");
-  // Read as "Codex, Working for 3 minutes"; the dot and the short time are for the eye.
+  // Read as "Codex, Working for 3 minutes"; the short time is for the eye.
   expect(busy.querySelector('[data-part="status-under"]')?.textContent).toBe(
-    "Codex, ·Workingfor 3 minutes3m",
+    "Codex, Workingfor 3 minutes3m",
   );
   const card = screen.container.querySelector('[data-slot="section-card"]') as HTMLElement;
   expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
@@ -2811,7 +2805,7 @@ test.each(["dark", "light"] as const)(
     expect(quietOf(billing)).toEqual({ shown: "quiet for 12m", read: "quiet for 12 minutes" });
     // Read as "Codex, Working for 34 minutes, quiet for 12 minutes".
     expect(line.textContent).toBe(
-      "Codex, ·Workingfor 34 minutes34m, quiet for 12 minutesquiet for 12m",
+      "Codex, Workingfor 34 minutes34m, quiet for 12 minutesquiet for 12m",
     );
     expect(status.textContent).toBe("Working");
     expect(billing.dataset.status).toBe("working");

@@ -1076,6 +1076,10 @@ html:not(.js) .seg {
   margin-top: 36px;
 }
 .cta-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 20px;
   margin-top: 18px;
   font-size: 15px;
   line-height: 1.55;
@@ -1210,20 +1214,16 @@ html:not(.js) :is(.copy, .copy-text) {
   font-size: 17px;
 }
 
-/* What holds for everyone, in one line, set apart as the Works with row is. */
+/* What holds for everyone, in one line. */
 .promise {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  gap: 6px 24px;
   margin-top: 28px;
   font-size: 14px;
   line-height: 1.5;
   color: var(--ink-secondary);
-}
-.promise li:not(:last-child)::after {
-  content: "·";
-  margin-inline: 8px;
-  color: var(--ink-muted);
 }
 
 /* ------------------------------------------------------------------ window */
@@ -1580,11 +1580,11 @@ html:not(.js) .window-caption {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  gap: 2px 6px;
   color: var(--ink-secondary);
 }
 .works li:not(:last-child)::after {
-  content: "·";
-  margin-inline: 8px;
+  content: ",";
   color: var(--ink-muted);
 }
 
@@ -1624,7 +1624,7 @@ html:not(.js) .window-caption {
 /* ---------------------------------------------------------------- features */
 
 /*
- * One feature at a time: a card with its number, a short title, a line or two
+ * One feature at a time: a card with a short title, a line or two
  * and a link to the guide, beside a picture of it in the same glass. Wide, the
  * two are as tall as each other, the words centred in theirs, and the picture
  * changes sides from one feature to the next. Every feature, and the
@@ -1661,23 +1661,7 @@ html:not(.js) .window-caption {
   grid-column: 1 / 8;
 }
 
-.feature-tag {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--ink-secondary);
-}
-.feature-n {
-  font-family: var(--font-mono);
-  font-weight: 400;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
 .feature h3 {
-  margin-top: 14px;
   font-size: var(--feature-title);
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -1874,10 +1858,8 @@ html:not(.js) .window-caption {
   color: var(--ink);
 }
 .run-meta {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
-  letter-spacing: -0.01em;
   color: var(--ink-muted);
 }
 /* A command or a name in the words is never broken across two lines. */
