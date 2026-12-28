@@ -15,8 +15,10 @@ import { needsYou } from "../waits/answeredWaits.ts";
 export interface RememberedWait {
   /** The latest status time the wait has been seen with, or null while its source has given none. */
   since: number | null;
-  /** The key of the way its session was read, as `readWays` gives it. */
+  /** The key of the way that last listed the session while this wait stands, as `readWays` gives it. */
   way: string;
+  /** Ways that may miss waits (`missesWaits`) that have listed this session waiting during this wait. */
+  seenWaiting?: readonly string[];
 }
 
 /** What is remembered of one source that has answered. */
@@ -156,15 +158,35 @@ export function waitChanges(memory: WaitMemory, snapshot: SessionsSnapshot): Wai
   const started: Session[] = [];
   const stopped: string[] = [];
   for (const session of snapshot.sessions) {
-    // A wait Agent Lookout answered is over, whatever its source still says.
-    if (!needsYou(session)) continue;
     const answer = answers.get(session.source);
     // No answer means the source did not answer. An id already in it was counted.
     if (!answer || answer.waiting.has(session.id)) continue;
     const way = answer.ways.keyOf(session.id);
-
     const remembered = memory.get(session.source);
     const before = remembered?.waits.get(session.id);
+
+    // A wait Agent Lookout answered is over, whatever its source still says.
+    if (!needsYou(session)) {
+      // A way that can miss waits (`missesWaits`) and has not seen this wait
+      // waiting cannot end it by listing the session as working, idle or unknown.
+      if (
+        before !== undefined &&
+        session.answered !== true &&
+        !isOverStatus(session.status) &&
+        answer.ways.missesWaits(way) &&
+        !before.seenWaiting?.includes(way)
+      ) {
+        answer.waiting.set(session.id, { ...before, way });
+      }
+      continue;
+    }
+
+    const withSeen = (prior?: readonly string[]): Pick<RememberedWait, "seenWaiting"> => {
+      if (!answer.ways.missesWaits(way)) return prior ? { seenWaiting: prior } : {};
+      if (prior?.includes(way)) return { seenWaiting: prior };
+      return { seenWaiting: prior ? [...prior, way] : [way] };
+    };
+
     if (before === undefined) {
       // Not remembered. In the first answer of a source, or of its part, that
       // is the baseline, and after it the session has started.
@@ -174,18 +196,23 @@ export function waitChanges(memory: WaitMemory, snapshot: SessionsSnapshot): Wai
       ) {
         started.push(session);
       }
-      answer.waiting.set(session.id, { since: session.statusSince, way });
+      answer.waiting.set(session.id, { since: session.statusSince, way, ...withSeen() });
       continue;
     }
 
     const seen = before.since;
     const since = session.statusSince;
-    if (seen !== null && since !== null && since > seen) {
+    const restarted = seen !== null && since !== null && since > seen;
+    if (restarted) {
       // The wait that was remembered ended and this one began, unseen.
       stopped.push(session.id);
       started.push(session);
     }
-    answer.waiting.set(session.id, { since: laterOf(seen, since), way });
+    answer.waiting.set(session.id, {
+      since: laterOf(seen, since),
+      way,
+      ...withSeen(restarted ? undefined : before.seenWaiting),
+    });
   }
 
   for (const source of snapshot.sources) {

@@ -225,6 +225,9 @@ export function createRemoteAdapter(options: RemoteAdapterOptions): Adapter {
     if (state === "ok" && snapshot && snapshot.notRead.length > 0) {
       health.notRead = snapshot.notRead;
     }
+    if (state === "ok" && snapshot && snapshot.partsMissWaits.length > 0) {
+      health.partsMissWaits = snapshot.partsMissWaits;
+    }
     return state === "ok" ? { health, sessions, basis: BASIS } : { health, sessions };
   }
 

@@ -906,7 +906,12 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
       } else {
         detail = `${whyNoAnswer}, so sessions are read from the session registry alone. ${noEndedJobs}`;
       }
-      return offered({ health: health("ok", detail), sessions, basis: "registry" });
+      return offered({
+        health: health("ok", detail),
+        sessions,
+        basis: "registry",
+        missesWaits: true,
+      });
     }
 
     // Someone who names a directory means that directory. If it has no sessions
@@ -918,7 +923,12 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
         : withheld
           ? `${emptyNote}. ${withheldNote}`
           : `${whyNoAnswer}, and ${emptyNote}.`;
-      return offered({ health: health("ok", detail), sessions: [], basis: "registry" });
+      return offered({
+        health: health("ok", detail),
+        sessions: [],
+        basis: "registry",
+        missesWaits: true,
+      });
     }
 
     // Neither way of reading worked.

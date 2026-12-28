@@ -154,6 +154,11 @@ export interface RemoteSnapshot {
    * `MAX_REMOTE_PARTS`, each source with any is named whole instead.
    */
   notRead: string[];
+  /**
+   * The start of the ids of the sessions of each source or part on that
+   * machine whose current way of reading can miss a wait (`missesWaits`).
+   */
+  partsMissWaits: string[];
   /** What each agent there can report, for each source it found. */
   agents: AgentCapabilities[];
   /** How many sessions the answer lists past the most taken, which are left out. */
@@ -440,6 +445,8 @@ export function readRemoteSnapshot(
   const compared: { whole: [string, string]; own: [string, string][] }[] = [];
   /** Each source there, by its id, with what of it was not read: its parts, or all of it. */
   const unread: { id: string; whole: string; own: string[] }[] = [];
+  /** Each source or part there whose current way of reading can miss a wait. */
+  const missWaits: string[] = [];
   const here = remoteSourceId(machine);
   for (const item of value.sources) {
     if (sources.length >= MAX_REMOTE_SOURCES) break;
@@ -463,6 +470,13 @@ export function readRemoteSnapshot(
         whole: [`${here}:${id}:`, item.basis],
         own: ownParts(item.parts, id).map(([start, way]) => [`${here}:${start}`, way]),
       });
+    }
+    if (answered) {
+      if (item.missesWaits === true) missWaits.push(whole);
+      else {
+        for (const start of notReadThere(item.partsMissWaits, id))
+          missWaits.push(`${here}:${start}`);
+      }
     }
     if (state === "unavailable" || state === "not-set-up") continue;
     const capabilities = readCapabilities(item.capabilities, machine, id);
@@ -507,5 +521,6 @@ export function readRemoteSnapshot(
   for (const each of unread) if (cutFrom.has(each.id)) each.own = [each.whole];
   const many = unread.reduce((total, each) => total + each.own.length, 0) > MAX_REMOTE_PARTS;
   const notRead = unread.flatMap(({ whole, own }) => (many && own.length > 0 ? [whole] : own));
-  return { sessions, sources, agents, parts, notRead, leftOut };
+  const partsMissWaits = missWaits.slice(0, MAX_REMOTE_PARTS);
+  return { sessions, sources, agents, parts, notRead, partsMissWaits, leftOut };
 }

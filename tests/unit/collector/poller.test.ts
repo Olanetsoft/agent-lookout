@@ -1185,7 +1185,7 @@ describe("a wait that ends when its agent closes, in a way of reading of its own
     const { events } = await play(
       [0, open("working")],
       [MINUTE, open("needs-you")],
-      [2 * MINUTE, { ...open("working"), basis: "fallback" }],
+      [2 * MINUTE, { ...open("working"), basis: "fallback", missesWaits: true }],
       [3 * MINUTE, open("needs-you")],
     );
     expect(told(events)).toEqual([[MINUTE, "working", "needs-you"]]);
@@ -1207,6 +1207,11 @@ describe("a wait whose session leaves every listing", () => {
   const fallback = (...sessions: Session[]): AdapterResult => ({
     ...result(sessions),
     basis: "fallback",
+  });
+  const blindFallback = (...sessions: Session[]): AdapterResult => ({
+    ...result(sessions),
+    basis: "fallback",
+    missesWaits: true,
   });
 
   /** What outlasts one run of Agent Lookout, as the history keeps it. */
@@ -1419,9 +1424,14 @@ describe("a wait whose session leaves every listing", () => {
 
     test("while a wait an event began goes on, though a fallback lists it working, through a restart too", async () => {
       const history = kept();
-      await run(history, [0, main(moved)], [MINUTE, main(asking)], [2 * MINUTE, fallback(moved)]);
+      await run(
+        history,
+        [0, main(moved)],
+        [MINUTE, main(asking)],
+        [2 * MINUTE, blindFallback(moved)],
+      );
       expect(totals(history, HOUR, false)).toEqual([59 * MINUTE, 0, 1]);
-      await run(history, [HOUR, main(asking)], [2 * HOUR, fallback(moved)]);
+      await run(history, [HOUR, main(asking)], [2 * HOUR, blindFallback(moved)]);
       expect(totals(history, 3 * HOUR, false)).toEqual([179 * MINUTE, 0, 1]);
     });
 
@@ -1432,7 +1442,11 @@ describe("a wait whose session leaves every listing", () => {
         id: "claude-code:b",
         status,
       });
-      const third = { ...result([moved, b("idle")]), basis: "third" };
+      const third: AdapterResult = {
+        ...result([moved, b("idle")]),
+        basis: "third",
+        missesWaits: true,
+      };
       await run(
         history,
         [0, main({ ...asking, status: "finished" })],
@@ -1510,7 +1524,7 @@ describe("a wait whose session leaves every listing", () => {
 
   test("a session a fallback's first poll lists as moved on goes on counting as it did", async () => {
     const history = kept();
-    await run(history, ...lost.slice(0, 3), [3 * MINUTE, fallback(moved)]);
+    await run(history, ...lost.slice(0, 3), [3 * MINUTE, blindFallback(moved)]);
     expect(told(history)).toEqual([began]);
     expect(totals(history, HOUR, false)).toEqual([HOUR - MINUTE, 0, 1]);
     expect(history.sightings.filter((sighting) => sighting.lastSeen !== undefined)).toEqual([]);
@@ -1521,8 +1535,8 @@ describe("a wait whose session leaves every listing", () => {
     await run(
       history,
       ...lost.slice(0, 3),
-      [3 * MINUTE, fallback(moved)],
-      [4 * MINUTE, fallback()],
+      [3 * MINUTE, blindFallback(moved)],
+      [4 * MINUTE, blindFallback()],
     );
     expect(told(history)).toEqual([began, [4 * MINUTE, "ended", "needs-you", undefined]]);
     expect(totals(history, HOUR, false)).toEqual([3 * MINUTE, 0, 1]);
@@ -1639,13 +1653,94 @@ describe("a wait whose session leaves every listing", () => {
       await run(
         history,
         [0, main(moved)],
-        [MINUTE, fallback(moved)],
-        [2 * MINUTE, fallback(asking)],
-        [3 * MINUTE, fallback(asking)],
+        [MINUTE, blindFallback(moved)],
+        [2 * MINUTE, blindFallback(asking)],
+        [3 * MINUTE, blindFallback(asking)],
         [4 * MINUTE, main(idle)],
       );
       expect(told(history).at(-1)).toEqual([4 * MINUTE, "status-changed", "needs-you", "idle"]);
       expect(totals(history, HOUR, false)).toEqual([2 * MINUTE, 0, 1]);
+    });
+
+    test("a wait only a fallback saw ends when the main way lists it working again, matching its older poll", async () => {
+      const history = kept();
+      await run(
+        history,
+        [0, main(moved)],
+        [MINUTE, blindFallback(moved)],
+        [2 * MINUTE, blindFallback(asking)],
+        [3 * MINUTE, blindFallback(asking)],
+        [4 * MINUTE, main(moved)],
+      );
+      expect(told(history).at(-1)).toEqual([4 * MINUTE, "status-changed", "needs-you", "working"]);
+      expect(totals(history, HOUR, false)).toEqual([2 * MINUTE, 0, 1]);
+    });
+
+    test.each([
+      ["had not listed the session", blindFallback(), moved, "working"],
+      ["held it idle", blindFallback(idle), moved, "idle"],
+      ["held it working", blindFallback(moved), idle, "working"],
+    ] as const)(
+      "a fallback that misses waits whose own last poll %s does not end a wait that goes on",
+      async (_, older, now, from) => {
+        const history = kept();
+        await run(
+          history,
+          ...lostAfter(older),
+          [4 * MINUTE, blindFallback(now)],
+          [5 * MINUTE, main(asking)],
+        );
+        expect(told(history)).toEqual([[2 * MINUTE, "status-changed", from, "needs-you"]]);
+        expect(totals(history, HOUR, true)).toEqual([HOUR - 2 * MINUTE, HOUR - 2 * MINUTE, 1]);
+      },
+    );
+
+    test("a fallback that misses waits whose own older poll held an earlier wait does not end a later wait", async () => {
+      const history = kept();
+      await run(
+        history,
+        [0, main(moved)],
+        [10 * SECOND, blindFallback(moved)],
+        [20 * SECOND, blindFallback(asking)],
+        [MINUTE, main(moved)],
+        [2 * MINUTE, main(asking)],
+        [3 * MINUTE, main(asking)],
+        [4 * MINUTE, blindFallback(moved)],
+        [5 * MINUTE, main(asking)],
+      );
+      expect(told(history)).toEqual([
+        [20 * SECOND, "status-changed", "working", "needs-you"],
+        [MINUTE, "status-changed", "needs-you", "working"],
+        [2 * MINUTE, "status-changed", "working", "needs-you"],
+      ]);
+      expect(totals(history, HOUR, true)).toEqual([
+        40 * SECOND + (HOUR - 2 * MINUTE),
+        HOUR - 2 * MINUTE,
+        2,
+      ]);
+    });
+
+    test("a fallback that misses waits still ends a wait it saw waiting itself", async () => {
+      const history = kept();
+      await run(
+        history,
+        [0, blindFallback(moved)],
+        [MINUTE, blindFallback(asking)],
+        [2 * MINUTE, blindFallback(moved)],
+      );
+      expect(told(history)).toEqual([
+        [MINUTE, "status-changed", "working", "needs-you"],
+        [2 * MINUTE, "status-changed", "needs-you", "working"],
+      ]);
+      expect(totals(history, HOUR, false)).toEqual([MINUTE, 0, 1]);
+    });
+
+    test("after a restart, a fallback that misses waits listing the session working keeps the wait open", async () => {
+      const history = kept();
+      await run(history, [0, main(moved)], [MINUTE, main(asking)]);
+      await run(history, [2 * MINUTE, blindFallback(moved)], [3 * MINUTE, main(asking)]);
+      expect(told(history)).toEqual([[MINUTE, "status-changed", "working", "needs-you"]]);
+      expect(totals(history, 4 * MINUTE, true)).toEqual([3 * MINUTE, 3 * MINUTE, 1]);
     });
 
     test("a way that sees it fail ends it, from any older poll", async () => {

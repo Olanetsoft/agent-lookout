@@ -728,7 +728,8 @@ export function createAutohandCodeAdapter(options: AutohandCodeAdapterOptions = 
     if (!withHeartbeats) detail += ` ${noHeartbeatsNote(heartbeatsName)}`;
     if (found.newer) detail += ` ${NEWER_FORMAT_NOTE}`;
     if (tooLarge) detail += ` ${TOO_LARGE_NOTE}`;
-    return result("ok", detail, every(pollIntervalMs), checkedAt, sessions, basis);
+    const answered = result("ok", detail, every(pollIntervalMs), checkedAt, sessions, basis);
+    return withHeartbeats ? answered : { ...answered, missesWaits: true };
   }
 
   /** Tells the finders which processes to look for: those of this poll's fresh heartbeats, and no other. */

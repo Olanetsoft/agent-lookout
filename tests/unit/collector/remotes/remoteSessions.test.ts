@@ -861,6 +861,15 @@ describe("readRemoteSnapshot", () => {
     ]);
   });
 
+  test("a source there that misses waits is named in partsMissWaits for its sessions here", () => {
+    const sources = sourcesThere().map((each) =>
+      each.id === "claude-code" ? { ...each, basis: "registry", missesWaits: true } : each,
+    );
+    expect(read({ generatedAt: NOW, sources, sessions: [] }).partsMissWaits).toEqual([
+      "remote:devbox:claude-code:",
+    ]);
+  });
+
   test("each agent there that was found can report what it says, with no Jump, no Stop and no Answer, and Claude Code no Tokens", () => {
     const { agents } = read(snapshotThere());
     // Codex is not on the other machine, so it has no row.

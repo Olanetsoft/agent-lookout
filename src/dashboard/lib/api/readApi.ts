@@ -412,6 +412,9 @@ export function readSource(value: unknown, generatedAt: number): SourceHealth | 
   if (parts) source.parts = parts;
   const notRead = readNotRead(value.notRead);
   if (notRead.length > 0) source.notRead = notRead;
+  if (value.missesWaits === true) source.missesWaits = true;
+  const partsMissWaits = readNotRead(value.partsMissWaits);
+  if (partsMissWaits.length > 0) source.partsMissWaits = partsMissWaits;
   const capabilities = readCapabilities(value.capabilities);
   if (capabilities) source.capabilities = capabilities;
   if (isMachineName(value.machine)) source.machine = value.machine;
