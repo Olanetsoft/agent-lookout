@@ -1684,4 +1684,72 @@ describe("a session two processes have open", () => {
     await at(4_200);
     expect([asks.size, drops]).toEqual([0, ["left-waiting"]]);
   });
+
+  test("a rule's answer is kept for each process until that process's file moves on", async () => {
+    const { asks, row, since, at, poll } = twoProcesses({
+      verdictFor: ({ shown }) => (shown.command === "npm test" ? ALLOWED : null),
+      answered: () => {},
+    });
+    // Process A asks and is answered by a rule.
+    row.pid = A;
+    since.set(A, T0);
+    const replyA = standInReply();
+    asks.receive(bash("npm test"), replyA.reply);
+    await at(100);
+    expect(replyA.sent).toEqual([ALLOW_OUTPUT]);
+    expect([...asks.answeredIn(poll())]).toEqual([ID]);
+
+    // Process B asks and is also answered by a rule while A's file still says waiting.
+    row.pid = B;
+    since.set(B, T0 + 200);
+    const replyB = standInReply();
+    asks.receive(bash("npm test"), replyB.reply);
+    await at(300);
+    expect(replyB.sent).toEqual([ALLOW_OUTPUT]);
+    expect([...asks.answeredIn(poll())]).toEqual([ID]);
+
+    // Process B's file moves on first, so the collector now lists process A's wait: A is still answered.
+    since.set(B, null);
+    row.pid = A;
+    await at(1_000);
+    expect([...asks.answeredIn(poll())]).toEqual([ID]);
+
+    // Once process A's file moves on, A's answer is forgotten.
+    since.set(A, null);
+    await at(1_500);
+    expect([...asks.answeredIn(poll())]).toEqual([]);
+    // If A waits again at the same timestamp later, its old answer is gone.
+    since.set(A, T0);
+    await at(1_600);
+    expect([...asks.answeredIn(poll())]).toEqual([]);
+  });
+
+  test("with both processes answered by a rule, one process's new prompt ends its own earlier answer", async () => {
+    const { asks, row, since, at, poll } = twoProcesses({
+      verdictFor: ({ shown }) => (shown.command === "npm test" ? ALLOWED : null),
+      answered: () => {},
+    });
+    row.pid = A;
+    since.set(A, T0);
+    asks.receive(bash("npm test"), standInReply().reply);
+    await at(100);
+
+    row.pid = B;
+    since.set(B, T0 + 200);
+    asks.receive(bash("npm test"), standInReply().reply);
+    await at(300);
+
+    // Process A starts a new prompt that no rule answers: A's earlier answer ends,
+    // while B's earlier answer stays kept.
+    row.pid = A;
+    since.set(A, T0 + 500);
+    asks.receive(bash("npm run build"), standInReply().reply);
+    await at(600);
+    expect(shown(asks, poll())?.command).toBe("npm run build");
+    expect([...asks.answeredIn(poll())]).toEqual([]);
+
+    // Process B is still considered answered until its own file moves on.
+    row.pid = B;
+    expect([...asks.answeredIn(poll())]).toEqual([ID]);
+  });
 });

@@ -85,21 +85,24 @@ export function inAnsweredWait(
 export interface AnsweredNow {
   /** The ids of the poll's sessions still in a wait that was answered. */
   ids: Set<string>;
-  /** The answers to remember for the next poll. */
-  kept: Map<string, AnsweredWait>;
+  /** The answers to remember for the next poll, one per process of each session. */
+  kept: Map<string, AnsweredWait[]>;
 }
 
 /**
  * Puts the answers remembered, by session id, to one poll's sessions, made at
  * `now`: which of them are still in the wait an answer was for, and which
- * answers to keep. An answer is let go once a poll that read its session's
- * source finds the session in any other status or wait, or does not find it,
- * and in any case `ANSWER_HOLDS_MS` after it was given, or once the clock is
- * set that far back. One whose source could not be read this time is kept as
- * it is until then, and so is one with `from`, whose own wait may be yet to show.
+ * answers to keep. A session open in two processes may have one answer per
+ * process. An answer is let go once a poll that read its session's source finds
+ * that process in any other status or wait, or does not find the session, and
+ * in any case `ANSWER_HOLDS_MS` after it was given, or once the clock is set
+ * that far back. An answer for another process than the one the poll listed is
+ * kept until that process is listed and has moved on, or until `ANSWER_HOLDS_MS`.
+ * One whose source could not be read this time is kept as it is until then,
+ * and so is one with `from`, whose own wait may be yet to show.
  */
 export function answeredNow(
-  answers: ReadonlyMap<string, AnsweredWait>,
+  answers: ReadonlyMap<string, AnsweredWait | readonly AnsweredWait[]>,
   snapshot: Pick<SessionsSnapshot, "sources" | "sessions">,
   now: number,
 ): AnsweredNow {
@@ -110,17 +113,33 @@ export function answeredNow(
   );
   const listed = new Map(snapshot.sessions.map((session) => [session.id, session]));
   const ids = new Set<string>();
-  const kept = new Map<string, AnsweredWait>();
-  for (const [id, wait] of answers) {
-    if (Math.abs(now - wait.at) >= ANSWER_HOLDS_MS) continue;
-    if (!read.has(wait.source)) {
-      kept.set(id, wait);
-      continue;
+  const kept = new Map<string, AnsweredWait[]>();
+  for (const [id, entry] of answers) {
+    const waits = Array.isArray(entry) ? entry : [entry];
+    const keptForId: AnsweredWait[] = [];
+    for (const wait of waits) {
+      if (Math.abs(now - wait.at) >= ANSWER_HOLDS_MS) continue;
+      if (!read.has(wait.source)) {
+        keptForId.push(wait);
+        continue;
+      }
+      const session = listed.get(id);
+      const inIt = session !== undefined && inAnsweredWait(session, wait, now);
+      if (inIt) ids.add(id);
+      const otherProcess =
+        session !== undefined &&
+        wait.pid !== undefined &&
+        session.pid !== undefined &&
+        wait.pid !== session.pid;
+      const pastUntil = wait.until !== undefined && now >= wait.until && wait.from === undefined;
+      if (
+        !pastUntil &&
+        (inIt || (session !== undefined && (wait.from !== undefined || otherProcess)))
+      ) {
+        keptForId.push(wait);
+      }
     }
-    const session = listed.get(id);
-    const inIt = session !== undefined && inAnsweredWait(session, wait, now);
-    if (inIt) ids.add(id);
-    if (inIt || (session !== undefined && wait.from !== undefined)) kept.set(id, wait);
+    if (keptForId.length > 0) kept.set(id, keptForId);
   }
   return { ids, kept };
 }
