@@ -1330,6 +1330,8 @@ interface Frame {
   from: number;
   /** Whether it is inside double quotes. */
   quoted: boolean;
+  /** For a `${ }` frame, whether it was opened inside double quotes or arithmetic, where quotes stay plain. */
+  outerQuoted: boolean;
   /** Which backslashes at the end of a line in a comment in it join the line to the next. */
   joins: Joins;
   /**
@@ -1385,6 +1387,7 @@ function frameAt(end: string, from: number, closeAt: number, limit: number, join
     arithmeticTo: -1,
     from,
     quoted: false,
+    outerQuoted: false,
     joins,
     wordTo: -1,
     closeAt,
@@ -1932,7 +1935,7 @@ function zshPastPart(
  * reads it, for a deny or an ask rule, which matches a command of either
  * reading: a quoted word is one word whatever it holds, `fix(parser): x` or
  * `a & b`; `$( )`, `$[ ]`, `${ }` and backticks are part of the word they
- * are in, inside double quotes too, and the commands inside them, but not
+ * are in, inside double quotes too, and the commands inside them, including
  * those inside a `${ }`, are read as well; backticks end at the next
  * backtick not escaped, and a `$( )` or `<( )` at the `)` where bash ends
  * it by counting parentheses, whatever a `$[ ]`, a `${ }` or a
@@ -2278,8 +2281,9 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
         ? pastPart(command, at + 2, "]", limit, ends, budget)
         : zshPastPart(command, at + 2, zshPart("]", true, true), limit, zshEnds, budget);
     // One that does not end is no arithmetic the shell runs, and its text is read as it is.
-    if (end === -1) add("$[");
-    else {
+    if (end === -1) {
+      if (frame.end !== "}") add("$[");
+    } else {
       open("]", at + 2, end - 1);
       frame.arithmeticTo = end - 1;
     }
@@ -2305,16 +2309,19 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
   };
   /** Whether a quote is a plain character here, as in arithmetic that zsh reads. */
   const plainQuote = () => shell === "zsh" && inArithmetic();
-  /** Ends the innermost `$( )`, `$[ ]`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
+  /** Ends the innermost `$( )`, `$[ ]`, `${ }`, `<( )` or backtick at `to`, and adds its text to the word it is in. */
   const close = (to: number) => {
-    endCommand();
+    const isBraced = frame.end === "}";
+    if (!isBraced) {
+      endCommand();
+      // A here-document begun inside, on the line it closes on, takes no lines after it.
+      spend(budget, heres.length);
+      heres = heres.filter((here) => here.frame !== frame);
+    }
     const { from } = frame;
-    // A here-document begun inside, on the line it closes on, takes no lines after it.
-    spend(budget, heres.length);
-    heres = heres.filter((here) => here.frame !== frame);
     frames.pop();
     frame = frames.at(-1) as Frame;
-    add(command.slice(from, to), READ_ALREADY);
+    if (frame.end !== "}") add(command.slice(from, to), READ_ALREADY);
   };
   /**
    * Adds `$$`, the shell's own process number, to the word as one parameter,
@@ -2342,7 +2349,11 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
     add(command.slice(at, end));
     at = end;
   };
-  /** Adds a `${ }` to the word whole, and goes past it, though not past the arithmetic it is in. */
+  /**
+   * Opens a `${ }` at `at` so commands inside its substitutions are read too,
+   * while adding the `${ }` whole to its word, though not past the arithmetic
+   * it is in.
+   */
   const braced = () => {
     zshMayDiffer = true;
     const limit = latest();
@@ -2360,14 +2371,23 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
     if (end === -1 && shell === "zsh") {
       // zsh runs no part of a line in which a `${ }` does not end, so what follows its `${` is
       // read on, in case it ends where `zshPastPart` does not find.
-      add("${");
+      if (frame.end !== "}") add("${");
       at += 2;
       return;
     }
     const past = end === -1 ? limit : end;
     const to = inArithmetic() ? Math.min(past, frame.arithmeticTo) : past;
-    add(command.slice(at, to));
-    at = to;
+    const closed = end !== -1 && end <= to;
+    const closeAt = closed ? end - 1 : -1;
+    const stop = closed ? closeAt : to;
+    const quoted = frame.quoted || inArithmetic();
+    const capped = closeAt === -1 && stop < frame.limit;
+    frame = frameAt("}", at, closeAt, stop, "none");
+    frame.quoted = quoted;
+    frame.outerQuoted = quoted;
+    frame.capped = capped;
+    frames.push(frame);
+    at += 2;
   };
   /**
    * Ends the frames that end at the innermost one's `limit`, where it was
@@ -2431,6 +2451,41 @@ function readAs(command: string, shell: Shell, budget: ReadingBudget, asBefore =
     }
     const char = command[at] as string;
     const next = at + 1 < frame.limit ? command[at + 1] : undefined;
+    if (frame.end === "}") {
+      // Inside a `${ }`, only commands in `$( )`, `$[ ]`, backticks and nested `${ }` run.
+      if (char === "\\") {
+        if (frame.quoted) {
+          if (next !== undefined && '$`"\\\n'.includes(next)) at += 1;
+        } else if (next !== undefined) at += 1;
+        at += 1;
+      } else if (char === '"') {
+        if (!frame.outerQuoted) frame.quoted = !frame.quoted;
+        at += 1;
+      } else if (char === "'" && !frame.quoted) {
+        const quoteEnd = command.indexOf("'", at + 1);
+        const stop = quoteEnd === -1 || quoteEnd >= frame.limit ? frame.limit : quoteEnd;
+        spend(budget, stop - at);
+        at = stop === frame.limit ? stop : stop + 1;
+      } else if (char === "$" && next === "'" && !frame.quoted) {
+        const quote = at + 1;
+        at = Math.min(pastSingleQuote(command, quote, true, frame.limit), frame.limit);
+        spend(budget, at - quote);
+      } else if (char === "$" && next === "$") {
+        at += 2;
+      } else if (char === "$" && next === "(") {
+        substitution();
+      } else if (char === "$" && next === "[") {
+        bracketed();
+      } else if (char === "$" && next === "{") {
+        braced();
+      } else if (char === "`") {
+        open("`", at + 1);
+        at += 1;
+      } else {
+        at += 1;
+      }
+      continue;
+    }
     if (frame.quoted) {
       if (char === '"') frame.quoted = false;
       else if (char === "\\" && next === "\n") at += 1;

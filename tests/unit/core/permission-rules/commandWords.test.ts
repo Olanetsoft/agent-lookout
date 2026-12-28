@@ -214,6 +214,79 @@ describe("every command in a line, read a second time as the shell reads it", ()
     ]);
   });
 
+  test("commands in $( ), $(( )), $[ ] and backticks inside ${ } are read, while the ${ } stays one word", () => {
+    expect(shellCommandWords('echo ${B:-$(FOO="a b" git push --force)}')).toEqual([
+      ["git", "push", "--force"],
+      ["echo", '${B:-$(FOO="a b" git push --force)}'],
+    ]);
+    expect(shellCommandWords('echo "${B:-$(FOO="a b" git push --force)}"')).toEqual([
+      ["git", "push", "--force"],
+      ["echo", '${B:-$(FOO="a b" git push --force)}'],
+    ]);
+    expect(shellCommandWords("echo ${B:-`FOO='a b' git push --force`}")).toEqual([
+      ["git", "push", "--force"],
+      ["echo", "${B:-`FOO='a b' git push --force`}"],
+    ]);
+    expect(shellCommandWords('echo "${B:-`FOO="a b" git push --force`}"')).toEqual([
+      ["git", "push", "--force"],
+      ["echo", '${B:-`FOO="a b" git push --force`}'],
+    ]);
+    expect(shellCommandWords('echo ${B:-${C:-$(FOO="a b" git push --force)}}')).toEqual([
+      ["git", "push", "--force"],
+      ["echo", '${B:-${C:-$(FOO="a b" git push --force)}}'],
+    ]);
+    expect(shellCommandWords('echo "${B:-${C:-$(FOO="a b" git push --force)}}"')).toEqual([
+      ["git", "push", "--force"],
+      ["echo", '${B:-${C:-$(FOO="a b" git push --force)}}'],
+    ]);
+    // Inside double quotes, single quotes inside ${ } are plain characters and do not stop $( ) or backticks.
+    expect(shellCommandWords('echo "${B:-\'$(FOO="a b" git push --force)\'}"')).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    expect(shellCommandWords('echo "${B:-\'a\'$(FOO="a b" git push --force)}"')).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    expect(shellCommandWords('echo "${B:-"a"\'$(FOO="a b" git push --force)\'}"')).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    // Outside double quotes, single quotes inside ${ } quote $( ) and backticks, while inner double quotes do not.
+    expect(shellCommandWords("echo ${B:-'$(git push --force)'}")).toEqual([
+      ["echo", "${B:-'$(git push --force)'}"],
+    ]);
+    expect(shellCommandWords("echo ${B:-$'$(git push --force)'}")).toEqual([
+      ["echo", "${B:-$'$(git push --force)'}"],
+    ]);
+    expect(shellCommandWords("echo ${B:-\"'$(FOO=a git push --force)'\"}")).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    // Escaped substitutions inside ${ } do not run, and plain default text is not a command.
+    expect(shellCommandWords('echo "${B:-\\$(git push --force)}"')).toEqual([
+      ["echo", "${B:-\\$(git push --force)}"],
+    ]);
+    expect(shellCommandWords("echo ${B:-git push --force}")).toEqual([
+      ["echo", "${B:-git push --force}"],
+    ]);
+    // Arithmetic and nested braces inside $( ) inside ${ } are read too.
+    expect(shellCommandWords("echo ${B:-$(( $(FOO=a git push --force) ))}")).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+    expect(shellCommandWords("echo ${B:-$( { FOO='a b' git push --force; } )}")).toContainEqual([
+      "git",
+      "push",
+      "--force",
+    ]);
+  });
+
   test("a redirection, its number and its target are passed over", () => {
     for (const command of [
       "git push > push.log --force",
@@ -673,12 +746,20 @@ describe("every command in a line, read a second time as the shell reads it", ()
       ["echo \"${B:-'}'}\"", "${B:-'}'}"],
       ["echo ${B:-\\}}", "${B:-\\}}"],
       ['echo ${B:-${C:-"}"}}', '${B:-${C:-"}"}}'],
-      ["echo ${B:-`echo }`}", "${B:-`echo }`}"],
-      ["echo ${B:-$(echo '}')}", "${B:-$(echo '}')}"],
       ["echo ${B:-$'\\'}'}", "${B:-$'\\'}'}"],
       ['echo "${B:-{a}"', "${B:-{a}"],
     ]) {
       expect(shellCommandWords(`${command}\nFOO="a b" git push --force`), command).toEqual([
+        ["echo", word],
+        ["git", "push", "--force"],
+      ]);
+    }
+    for (const [command, word] of [
+      ["echo ${B:-`echo }`}", "${B:-`echo }`}"],
+      ["echo ${B:-$(echo '}')}", "${B:-$(echo '}')}"],
+    ]) {
+      expect(shellCommandWords(`${command}\nFOO="a b" git push --force`), command).toEqual([
+        ["echo", "}"],
         ["echo", word],
         ["git", "push", "--force"],
       ]);
