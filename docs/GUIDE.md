@@ -298,7 +298,7 @@ Why, for each No and Partly:
 - Codex, Needs you: Codex does not record approval waits, so a session waiting for you shows as working.
 - Codex, Finished: From Codex 0.155 on, once no Codex program has the session open.
 - Codex, Failed: Codex does not record errors in its files.
-- Codex, Names: Codex's names file, or its state database on macOS and Linux, else the folder's. A name made from your first prompt is left out where seen.
+- Codex, Names: Codex's names file or state database on macOS and Linux, else the folder's. First-prompt names are left out.
 - Codex, Jump: Codex's files name no process to find, and Codex documents no link to a session.
 - Codex, Stop: Codex's files name no process that Agent Lookout could confirm and stop.
 - Codex, Answer: Codex records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.

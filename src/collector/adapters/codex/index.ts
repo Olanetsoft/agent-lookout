@@ -101,7 +101,7 @@ export const CODEX_CAPABILITIES: SourceCapabilities = {
   names: {
     level: "partly",
     reason:
-      "Codex's names file, or its state database on macOS and Linux, else the folder's. A name made from your first prompt is left out where seen.",
+      "Codex's names file or state database on macOS and Linux, else the folder's. First-prompt names are left out.",
   },
   jump: {
     level: "no",
