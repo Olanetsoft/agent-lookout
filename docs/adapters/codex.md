@@ -36,10 +36,11 @@ Codex documents several interfaces, and none of them can be used that way:
 | The same file, for what its session last said  | Opened read-only, the last 256 KB, by position                                                                                                                   | Only when `GET /api/sessions/last-message` asks, at most four files a second, and not again while the file is unchanged                                   |
 | `thread-writer-locks/`                         | Listed. Its files are never opened                                                                                                                               | Every poll                                                                                                                                                |
 | `session_index.jsonl`                          | Opened read-only, the last 4 MiB at most                                                                                                                         | When its size or modified time changes                                                                                                                    |
+| `state_5.sqlite` (or in `CODEX_SQLITE_HOME`)   | Read-only via system `sqlite3` (`id` and `name` of `threads` only), macOS and Linux                                                                              | When `state_5.sqlite` or its `-wal` changes                                                                                                               |
 
 A session file is opened with `O_NOFOLLOW` and `O_NONBLOCK` and read only if the open file is an ordinary file, so a link, a pipe or a device named like a session file is never read and cannot stall a poll. A file not written to for a day, of a session no Codex process has open, is not opened. A file once found is looked at on each poll for as long as it is written to within a day or its session is open, past the day its folder is listed. Yesterday is the local date before today's, however long that day was. The first poll looks at every file with `lstat`, so a session listed before Agent Lookout was restarted is listed after it.
 
-It never reads `auth.json`, `config.toml`, `history.jsonl`, the SQLite files (`state_5.sqlite`, `thread_history_1.sqlite`, `logs_2.sqlite`, `queue_1.sqlite` and others), `log/`, `archived_sessions/` or any `.jsonl.zst` file.
+It never reads `auth.json`, `config.toml`, `history.jsonl`, the other SQLite files (`thread_history_1.sqlite`, `logs_2.sqlite`, `queue_1.sqlite` and others), `log/`, `archived_sessions/` or any `.jsonl.zst` file. From `state_5.sqlite` it reads only `threads.id` and `threads.name` — never `title`, `preview` or `first_user_message`.
 
 ### The Codex folder
 
@@ -186,7 +187,7 @@ A Codex session is never shown as needing you. The status time is the turn line'
 - A new session appears with its first turn, because Codex creates the file then.
 - Errors are not shown: Codex does not write them to the file.
 - Sessions the Codex desktop app imported from another agent are not listed until Codex runs a turn in one. See below.
-- The Codex desktop app writes no `session_index.jsonl`, so its sessions are named after their folder, and several can share a name. See below.
+- On Windows, `sqlite3` is not run, so Codex desktop app sessions without a `session_index.jsonl` entry are still named after their folder. Desktop app threads whose `threads.name` column in `state_5.sqlite` is empty also fall back to their folder. See below.
 - A name Codex made from the first prompt can still show, as when that prompt is not in the start of the file read for the `session_meta` line, or a name not cut with `…` was made past text that Codex takes out and the comparison keeps, such as an HTML block in a block quote. See [A title made from the first prompt](#a-title-made-from-the-first-prompt).
 - What a session last said is its newest reply, whether it is a note written while working or a final answer: Codex's files do not tell them apart.
 - A reply further back than the last 256 KB of the file, as after a long command's output, is not shown. Last message says it is further back than Agent Lookout reads.
@@ -206,7 +207,9 @@ The Codex desktop app, at 0.160.0, was checked on 2026-10-04 by running the adap
 
 ### Names
 
-There was no `session_index.jsonl` after the app had created its sessions, so the adapter names them after their folder, and sessions in one folder share a name. The app shows a title for each session, so it keeps titles somewhere else. Where was not established: the top-level keys of the app's `.codex-global-state.json` hold settings per thread but none for a title. Whether renaming a session in the app writes `session_index.jsonl` was not checked. Reading another file for titles would widen what PRIVACY.md lists, so it is left to the maintainer.
+The Codex desktop app (checked at 0.160.0) writes no `session_index.jsonl`, and `.codex-global-state.json` holds settings per thread rather than titles. Instead, the app writes generated and user-set titles to the `name` column of the `threads` table in `state_5.sqlite` (while `title`, `preview` and `first_user_message` fall back to the raw first prompt when no title has been set).
+
+On macOS and Linux, the adapter reads `SELECT id, name FROM threads WHERE name IS NOT NULL AND trim(name) != ''` from `state_5.sqlite` (in Codex's folder, or in `CODEX_SQLITE_HOME` when set and `AGENT_LOOKOUT_CODEX_HOME` is not) via the system `sqlite3` binary in read-only mode (`mode=ro&immutable=1` without a non-empty `-wal`, or `mode=ro&readonly_shm=1` when both `-wal` and `-shm` are ordinary files), with `PRAGMA trusted_schema=OFF`. Entries in `session_index.jsonl` take precedence when present, and every name from either source still goes through `firstPrompt.ts`. Threads whose `name` is empty, and all desktop app sessions on Windows (where `sqlite3` is not run), fall back to their folder's name.
 
 ### Sessions imported from another agent
 
@@ -229,6 +232,7 @@ The adapter uses the first of these. A session whose last turn line has an impor
 | A turn line is renamed                                       | Sessions whose last turn line has the new name show as Unknown                      | `src/core/mapping/codexMapping.ts` |
 | The lock folder moves or is renamed                          | No session is finished, and the Sources view says there is no list of open sessions | `writerLocks.ts`                   |
 | The names file is renamed or its fields change               | Sessions are named after their folder                                               | `sessionIndex.ts`                  |
+| `state_5.sqlite` or its `threads.name` column changes        | Desktop app sessions are named after their folder                                   | `names/stateNames.ts`              |
 | The `sessions/YYYY/MM/DD/rollout-*.jsonl` layout changes     | No sessions are found, or only those in older folders                               | `rollouts.ts`                      |
 | `session_meta` moves out of the first 2 MiB or changes shape | Those sessions are left out                                                         | `rolloutFile.ts`                   |
 | Live files are compressed, or written to SQLite only         | Those sessions are left out                                                         | `rollouts.ts`, `rolloutFile.ts`    |

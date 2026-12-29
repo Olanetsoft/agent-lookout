@@ -16,13 +16,21 @@ import { lastMessageStoppedBy } from "../../messages/lastMessageSettings.ts";
 import type { TailLimits } from "../../messages/tailReader.ts";
 import { POLL_INTERVAL_MS } from "../../poller.ts";
 import type { Adapter, AdapterResult } from "../adapter.ts";
+import type { RunSqlite } from "../antigravity/app/summaries.ts";
 import { every } from "../words.ts";
 import { createCodexLastMessages } from "./lastMessages.ts";
+import {
+  CODEX_SQLITE_HOME_ENV,
+  createStateNamesReader,
+  stateDatabaseFor,
+} from "./names/stateNames.ts";
 import { createRolloutReader, type RolloutState } from "./rolloutFile.ts";
 import { createRolloutFinder, type RolloutRef } from "./rollouts.ts";
 import { createSessionIndexReader, SESSION_INDEX_FILE } from "./sessionIndex.ts";
 import { codexSession, lastActivity, SOURCE_ID } from "./toSession.ts";
 import { readWriterLocks, WRITER_LOCK_DIR } from "./writerLocks.ts";
+
+export { CODEX_SQLITE_HOME_ENV };
 
 /** The variable that replaces the Codex folder, for Agent Lookout alone. */
 export const CODEX_HOME_ENV = "AGENT_LOOKOUT_CODEX_HOME";
@@ -93,7 +101,7 @@ export const CODEX_CAPABILITIES: SourceCapabilities = {
   names: {
     level: "partly",
     reason:
-      "Codex's names file, else the folder's. The desktop app writes none. A name made from your first prompt is left out where seen.",
+      "Codex's names file, or its state database on macOS and Linux, else the folder's. A name made from your first prompt is left out where seen.",
   },
   jump: {
     level: "no",
@@ -135,6 +143,12 @@ export interface CodexAdapterOptions {
    * readers. The collector passes one for them all. Left out, it has its own.
    */
   lastMessageLimits?: TailLimits;
+  /** The operating system. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
+  /** Runs `sqlite3` for `state_5.sqlite`. Tests replace this. */
+  runSqlite?: RunSqlite;
+  /** Finds `sqlite3`. Tests replace this. */
+  findSqlite?: () => Promise<string | null>;
 }
 
 /** The Codex adapter, which reads what its sessions last said when asked. */
@@ -191,6 +205,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
   const homeDir = options.homeDir ?? os.homedir();
   const now = options.now ?? Date.now;
   const io = options.io ?? nodeIo;
+  const platform = options.platform ?? process.platform;
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const recheckMs = options.recheckMs ?? RECHECK_MS;
 
@@ -201,11 +216,15 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
   const sessionsDir = path.join(codexHome, "sessions");
   const locksDir = path.join(codexHome, WRITER_LOCK_DIR);
   const indexFile = path.join(codexHome, SESSION_INDEX_FILE);
+  const stateDbFile = stateDatabaseFor(codexHome, env, homeFrom);
 
   const homeName = tildify(codexHome, homeDir);
   const sessionsName = tildify(sessionsDir, homeDir);
   const locksName = tildify(locksDir, homeDir);
   const indexName = tildify(indexFile, homeDir);
+  const stateDbName = tildify(stateDbFile, homeDir);
+  const stateDbRead =
+    platform === "win32" ? "not on Windows" : "with sqlite3, when the file changes";
 
   const finder = createRolloutFinder({
     sessionsDir,
@@ -215,6 +234,13 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
   });
   const reader = createRolloutReader(io);
   const sessionIndex = createSessionIndexReader(indexFile, io);
+  const stateNames = createStateNamesReader({
+    file: stateDbFile,
+    io,
+    platform,
+    run: options.runSqlite,
+    find: options.findSqlite,
+  });
   // What a session last said, read only when it is asked for. With either
   // setting off, no file is opened for it.
   const lastMessagesOff = lastMessageStoppedBy(env);
@@ -243,6 +269,8 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
       { label: "Read", value: read },
       { label: "Open-sessions folder", value: locksName },
       { label: "Names file", value: indexName },
+      { label: "Names database", value: stateDbName },
+      { label: "Names database read", value: stateDbRead },
       { label: "Last message read", value: lastMessageRead },
     ];
   }
@@ -362,7 +390,8 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
       for (const ref of await finder.locate(elsewhere, checkedAt)) candidates.set(ref.path, ref);
     }
 
-    const names = await sessionIndex.names();
+    const names = new Map(await stateNames.names(checkedAt));
+    for (const [threadId, name] of await sessionIndex.names()) names.set(threadId, name);
     const cutoff = checkedAt - FINISHED_RETENTION_MS;
     /** The files read this poll, whose cache is worth keeping. */
     const read = new Set<string>();

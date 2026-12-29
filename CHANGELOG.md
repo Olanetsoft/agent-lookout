@@ -4,6 +4,10 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ## Unreleased
 
+### Added
+
+- Codex desktop app sessions show their titles from `state_5.sqlite` (`threads.name`) on macOS and Linux instead of falling back to their folder name. (#144)
+
 ### Changed
 
 - The Sessions view's layout choice (List, Repos, or Board) is kept in the page's URL (`?layout=board`, `?layout=repositories`) so a view can be shared and survives reload.
