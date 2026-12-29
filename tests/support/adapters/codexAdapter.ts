@@ -285,6 +285,7 @@ export function codexAdapterFor(files: MemoryFiles, options: CodexAdapterOptions
     homeDir: HOME,
     now: () => NOW,
     io: files.io,
+    platform: "darwin",
     ...options,
   });
 }
@@ -299,13 +300,20 @@ const shownIn = (home: string, name: string) =>
 /** What the Sources card says of the last-message read while it is on. */
 export const LAST_MESSAGE_READ = "end of a session's file, while its details are open";
 
-/** The five facts, in the order the adapter gives them, for a Codex folder written as people see it. */
-export function watching(home: string, read: string, lastMessageRead = LAST_MESSAGE_READ) {
+/** The seven facts, in the order the adapter gives them, for a Codex folder written as people see it. */
+export function watching(
+  home: string,
+  read: string,
+  lastMessageRead = LAST_MESSAGE_READ,
+  stateDbRead = "with sqlite3, when the file changes",
+) {
   return [
     { label: "Sessions folder", value: shownIn(home, "sessions") },
     { label: "Read", value: read },
     { label: "Open-sessions folder", value: shownIn(home, "thread-writer-locks") },
     { label: "Names file", value: shownIn(home, "session_index.jsonl") },
+    { label: "Names database", value: shownIn(home, "state_5.sqlite") },
+    { label: "Names database read", value: stateDbRead },
     { label: "Last message read", value: lastMessageRead },
   ];
 }

@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { findSqlite } from "@collector/adapters/antigravity/app/summaries";
 import { createCodexAdapter, type CodexAdapterOptions } from "@collector/adapters/codex/index";
 import { nodeIo, type ReadOnlyIo } from "@collector/files/readOnlyIo";
 import type { Session } from "@core/sessions/session";
@@ -158,7 +159,6 @@ describe("the Codex adapter, on a folder laid out as Codex lays it out", () => {
       "auth.json",
       "config.toml",
       "history.jsonl",
-      ".sqlite",
       ".zst",
     ]) {
       expect(
@@ -166,6 +166,9 @@ describe("the Codex adapter, on a folder laid out as Codex lays it out", () => {
         never,
       ).toEqual([]);
     }
+    expect(
+      calls.filter((call) => call.method === "openRegular" && call.path.includes(".sqlite")),
+    ).toEqual([]);
 
     // A poll where nothing changed opens nothing.
     calls.length = 0;
@@ -406,6 +409,14 @@ describe("finding Codex's folder", () => {
           { label: "Read", value: "not found" },
           { label: "Open-sessions folder", value: "~/.codex/thread-writer-locks" },
           { label: "Names file", value: "~/.codex/session_index.jsonl" },
+          { label: "Names database", value: "~/.codex/state_5.sqlite" },
+          {
+            label: "Names database read",
+            value:
+              process.platform === "win32"
+                ? "not on Windows"
+                : "with sqlite3, when the file changes",
+          },
           {
             label: "Last message read",
             value: "end of a session's file, while its details are open",
@@ -447,4 +458,29 @@ describe("finding Codex's folder", () => {
     expect(result).toMatchObject({ health: { state: "ok" }, sessions: [], basis: "files" });
     expect(result.health.detail).toContain("which has no sessions folder");
   });
+
+  test.skipIf(process.platform === "win32")(
+    "reads desktop app thread names from a real state_5.sqlite without modifying it",
+    async () => {
+      const sqlite = await findSqlite();
+      if (sqlite === null) return;
+      const home = await makeCodexHome({}, { copyFixture: true });
+      await rm(path.join(home, "session_index.jsonl"));
+      const dbPath = path.join(home, "state_5.sqlite");
+      await rm(dbPath);
+      execFileSync(sqlite, [
+        dbPath,
+        `CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT, first_user_message TEXT);
+         INSERT INTO threads VALUES ('${ids.desktop}', 'Fix sidebar alignment', 'Fix sidebar alignment', 'Please fix the sidebar');
+         INSERT INTO threads VALUES ('${ids.working}', NULL, 'Raw prompt title that must not show', 'Raw prompt title that must not show');`,
+      ]);
+      const before = await snapshotOf(home);
+      const { sessions } = await adapterFor(home).poll();
+      expect(sessions.find((session) => session.id === `codex:${ids.desktop}`)?.name).toBe(
+        "Fix sidebar alignment",
+      );
+      expect(sessions.find((session) => session.id === `codex:${ids.working}`)?.name).toBe("demo");
+      expect(await snapshotOf(home)).toEqual(before);
+    },
+  );
 });

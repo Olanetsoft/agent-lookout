@@ -1528,7 +1528,7 @@ describe("what a poll costs", () => {
     ]);
   });
 
-  test("a poll of an empty Codex folder lists four folders and looks at the names file, and nothing else", async () => {
+  test("a poll of an empty Codex folder lists four folders and looks at the names file and database, and nothing else", async () => {
     const files = emptyCodex();
     const adapter = codexAdapterFor(files);
     await adapter.poll();
@@ -1536,15 +1536,17 @@ describe("what a poll costs", () => {
     await adapter.poll();
     expect(files.calls.map((call) => call.method).sort()).toEqual([
       "lstat",
+      "lstat",
       "readdir",
       "readdir",
       "readdir",
       "readdir",
     ]);
-    // The sessions folder, the lock folder, today's and yesterday's folders, and the names file.
+    // The sessions folder, the lock folder, today's and yesterday's folders, the names file, and state_5.sqlite.
     expect(files.calls.map((call) => call.path)).toContain(SESSIONS);
     expect(files.calls.map((call) => call.path)).toContain(LOCKS);
     expect(files.calls.map((call) => call.path)).toContain(INDEX);
+    expect(files.calls.map((call) => call.path)).toContain(`${CODEX_HOME}/state_5.sqlite`);
   });
 });
 
@@ -1746,5 +1748,74 @@ describe("what a session last said", () => {
     files.forget();
     await expect(adapter.lastMessage(`codex:${ids.working}`)).resolves.toBeNull();
     expect(files.calls).toEqual([]);
+  });
+});
+
+describe("desktop app names from state_5.sqlite", () => {
+  test("names desktop app sessions from threads.name, prefers session_index.jsonl, and still drops prompt names", async () => {
+    const files = emptyCodex();
+    const first = ids.working;
+    const second = ids.idle;
+    const promptNamed = ids.finished;
+    addSession(files, {
+      thread: first,
+      lines: [
+        metaLine(NOW - 10 * MINUTE, {
+          id: first,
+          cwd: "/Users/example/code/demo-app",
+          source: "vscode",
+          originator: "Codex Desktop",
+        }),
+        turnLine(NOW - MINUTE, "task_started"),
+      ],
+      lock: true,
+    });
+    addSession(files, {
+      thread: second,
+      lines: [
+        metaLine(NOW - 10 * MINUTE, {
+          id: second,
+          cwd: "/Users/example/code/demo-app",
+          source: "vscode",
+          originator: "Codex Desktop",
+        }),
+        turnLine(NOW - MINUTE, "task_complete"),
+      ],
+      lock: true,
+    });
+    addSession(files, {
+      thread: promptNamed,
+      lines: [
+        metaLine(NOW - 10 * MINUTE, {
+          id: promptNamed,
+          cwd: "/Users/example/code/demo-app",
+          source: "vscode",
+          originator: "Codex Desktop",
+        }),
+        userItemLine(NOW - 9 * MINUTE, "Check the billing retry logic"),
+        turnLine(NOW - MINUTE, "task_complete"),
+      ],
+      lock: true,
+    });
+    files.write(`${CODEX_HOME}/state_5.sqlite`, "sqlite-placeholder");
+    files.write(INDEX, `${indexLine(second, "Renamed in index")}\n`);
+
+    const adapter = codexAdapterFor(files, {
+      findSqlite: async () => "/usr/bin/sqlite3",
+      runSqlite: async () => ({
+        ok: true,
+        stdout: JSON.stringify([
+          { id: first, name: "Refactor checkout modal" },
+          { id: second, name: "Older sqlite title" },
+          { id: promptNamed, name: "Check the billing retry logic" },
+        ]),
+      }),
+    });
+    const { sessions } = await adapter.poll();
+    const byId = Object.fromEntries(sessions.map((session) => [session.id, session.name]));
+    expect(byId[`codex:${first}`]).toBe("Refactor checkout modal");
+    expect(byId[`codex:${second}`]).toBe("Renamed in index");
+    // Prompt-derived title is dropped, falling back to folder name.
+    expect(byId[`codex:${promptNamed}`]).toBe("demo-app");
   });
 });
