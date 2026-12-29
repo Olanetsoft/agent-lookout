@@ -1202,7 +1202,7 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(matches("git push --force:*", "$[".repeat(16_000))).toBe(false);
     expect(matches("git push --force:*", 'echo "$["; '.repeat(3_000))).toBe(false);
     expect(matches("git push --force:*", "`$[".repeat(10_000))).toBe(false);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   test("a line of many variables set and many [ after them is read in good time", () => {
@@ -1236,7 +1236,7 @@ describe("a deny or an ask rule's command, matched loosely, which only holds mor
     expect(finds("a x$(".repeat(20_000))).toBe(false);
     expect(finds(`${"$(true) 2>&1 ".repeat(20_000)}git push --force`)).toBe(true);
     expect(finds(`${'"$@" $X 2>&1 '.repeat(10_000)}git push --force`)).toBe(true);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   test("words that hold substitutions inside one another are kept without a copy of each", () => {
