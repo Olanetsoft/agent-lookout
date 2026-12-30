@@ -20,11 +20,7 @@ curl=/usr/bin/curl
 # Keep only hook_event_name, session_id and notification_type before sending.
 payload=""
 if command -v jq >/dev/null 2>&1; then
-  payload=$(jq -c '{
-    hook_event_name: (if (.hook_event_name | type) == "string" then .hook_event_name else empty end),
-    session_id: (if (.session_id | type) == "string" then .session_id else empty end),
-    notification_type: (if (.notification_type | type) == "string" then .notification_type else empty end)
-  }' 2>/dev/null) || exit 0
+  payload=$(jq -c 'if type == "object" then with_entries(select((.key == "hook_event_name" or .key == "session_id" or .key == "notification_type") and (.value | type) == "string")) else empty end' 2>/dev/null) || exit 0
 elif command -v node >/dev/null 2>&1; then
   payload=$(node -e '
     let s = "";

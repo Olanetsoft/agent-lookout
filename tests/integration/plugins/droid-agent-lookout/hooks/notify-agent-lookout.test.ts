@@ -91,4 +91,24 @@ test("strips sensitive fields before sending to the local socket and prints noth
     waitingReason: "permission",
     at: now,
   });
+
+  // Events without notification_type (such as Stop and UserPromptSubmit) must also be delivered cleanly.
+  const stopRes = await runHook(
+    JSON.stringify({
+      hook_event_name: "Stop",
+      session_id: SESSION,
+      prompt: "SUPER_SECRET_PROMPT",
+    }),
+    { AGENT_LOOKOUT_ANSWER_SOCKET: socketPath },
+  );
+  expect(stopRes).toEqual({ code: 0, stdout: "", stderr: "" });
+  expect(receivedBodies).toHaveLength(2);
+  expect(JSON.parse(receivedBodies[1]!)).toEqual({
+    hook_event_name: "Stop",
+    session_id: SESSION,
+  });
+  expect(states.stateFor(SESSION, now, now - 5_000)).toEqual({
+    status: "idle",
+    at: now,
+  });
 });
