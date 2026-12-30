@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { checksOf, readGhAnswer } from "@collector/github/ghAnswer";
+import { checksOf, readGhAnswer, readGhChecksAnswer } from "@collector/github/ghAnswer";
 import { MAX_NAME_LENGTH } from "@core/text";
 
 const STOREFRONT = { owner: "example-org", name: "storefront" };
@@ -407,5 +407,86 @@ describe("the checks", () => {
         null,
       ]),
     ).toEqual({ state: "passing", passing: 1, failing: 0, pending: 0 });
+  });
+});
+
+describe("the checks from gh pr checks, told apart by event", () => {
+  const entry = (
+    name: string,
+    event: string,
+    bucket: string,
+    startedAt = "2026-10-06T10:00:00Z",
+    workflow = "CI",
+    state = "",
+  ) => ({ name, workflow, event, state, bucket, startedAt });
+
+  test("maps each bucket to passing, failing or pending", () => {
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          entry("lint", "pull_request", "pass"),
+          entry("docs", "pull_request", "skipping"),
+          entry("unit", "pull_request", "fail"),
+          entry("e2e", "pull_request", "cancel"),
+          entry("deploy", "pull_request", "pending"),
+          entry("preview", "", "pass", "2026-10-06T10:00:00Z", ""),
+        ]),
+      ),
+    ).toEqual({ state: "failing", passing: 3, failing: 2, pending: 1 });
+  });
+
+  test("a failing push run that finished before the pull request run began still counts as failing", () => {
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          entry("unit", "push", "fail", "2026-10-06T10:00:00Z"),
+          entry("unit", "pull_request", "pass", "2026-10-06T10:20:00Z"),
+        ]),
+      ),
+    ).toEqual({ state: "failing", passing: 1, failing: 1, pending: 0 });
+  });
+
+  test("two overlapping runs of one event count once, as the latest by startedAt", () => {
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          entry("unit", "pull_request", "fail", "2026-10-06T10:00:00Z"),
+          entry("unit", "pull_request", "pass", "2026-10-06T10:01:00Z"),
+        ]),
+      ),
+    ).toEqual({ state: "passing", passing: 1, failing: 0, pending: 0 });
+    // Newer listed first still wins.
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          entry("unit", "pull_request", "pass", "2026-10-06T10:01:00Z"),
+          entry("unit", "pull_request", "fail", "2026-10-06T10:00:00Z"),
+        ]),
+      ),
+    ).toEqual({ state: "passing", passing: 1, failing: 0, pending: 0 });
+    // Same second: listed later wins.
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          entry("unit", "pull_request", "fail", "2026-10-06T10:00:00Z"),
+          entry("unit", "pull_request", "pass", "2026-10-06T10:00:00Z"),
+        ]),
+      ),
+    ).toEqual({ state: "passing", passing: 1, failing: 0, pending: 0 });
+  });
+
+  test("falls back to state when bucket is absent, skips unreadable entries, and returns null for non-array JSON", () => {
+    expect(
+      readGhChecksAnswer(
+        JSON.stringify([
+          { name: "lint", workflow: "CI", event: "pull_request", state: "SUCCESS" },
+          { name: "odd", workflow: "CI", event: "pull_request", bucket: "mystery" },
+          "not an object",
+        ]),
+      ),
+    ).toEqual({ state: "passing", passing: 1, failing: 0, pending: 0 });
+    expect(readGhChecksAnswer("[]")).toEqual({ state: "none", passing: 0, failing: 0, pending: 0 });
+    expect(readGhChecksAnswer("{}")).toBeNull();
+    expect(readGhChecksAnswer("not json")).toBeNull();
   });
 });

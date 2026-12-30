@@ -1,19 +1,26 @@
 import { execFile } from "node:child_process";
 
-import type { PullRequest } from "../../core/sessions/session.ts";
+import type { GitHubRepository } from "../../core/sessions/pullRequest.ts";
+import type { PullRequest, PullRequestChecks } from "../../core/sessions/session.ts";
 import { isExecutableFile, pathCandidates } from "../files/paths.ts";
 import { childEnvironment } from "../processes/childEnvironment.ts";
 import type { PullRequestTarget } from "../git/pullRequestTarget.ts";
-import { readGhAnswer } from "./ghAnswer.ts";
+import { readGhAnswer, readGhChecksAnswer } from "./ghAnswer.ts";
 
 /**
  * The one way the collector runs the person's own GitHub CLI, gh, with
- * `AGENT_LOOKOUT_PULL_REQUESTS=on`: to ask for one branch's pull request.
+ * `AGENT_LOOKOUT_PULL_REQUESTS=on`: to ask for one branch's pull request and,
+ * when it has checks, each check's event so `push` and `pull_request` runs
+ * are told apart.
  *
  * It is started directly, by its full path, with no shell between, stdin
- * closed and a timeout, and is asked one thing:
+ * closed and a timeout, and asks:
  *
  *     gh pr view --repo github.com/<owner>/<name> --json <fields> -- <branch>
+ *     gh pr checks --repo github.com/<owner>/<name> --json <check fields> -- <number>
+ *
+ * When an older gh does not support the checks fields, or the second call
+ * fails, the checks from `statusCheckRollup` in the first answer stand.
  *
  * gh signs in with its own login, as it does in a terminal. Agent Lookout
  * never reads, keeps or passes a token: it hands gh the environment it was
@@ -42,6 +49,9 @@ export const GH_LOCATIONS = [
 
 /** What gh is asked for: no more than the details show. */
 export const GH_FIELDS = "number,title,state,isDraft,statusCheckRollup";
+
+/** What `gh pr checks` is asked for: enough to tell each check's event and state, nothing kept past the counts. */
+export const GH_CHECKS_FIELDS = "name,workflow,event,state,bucket,startedAt";
 
 /**
  * The gh binary: the first on `PATH`, then the fixed locations. Null when
@@ -76,6 +86,24 @@ export function ghArguments(target: PullRequestTarget): string[] {
     GH_FIELDS,
     "--",
     target.head,
+  ];
+}
+
+/**
+ * The arguments for `gh pr checks` on one pull request, by its number after
+ * `--`. Used only once `gh pr view` has found a pull request with checks.
+ */
+export function ghChecksArguments(repository: GitHubRepository, number: number): string[] {
+  const { owner, name } = repository;
+  return [
+    "pr",
+    "checks",
+    "--repo",
+    `github.com/${owner}/${name}`,
+    "--json",
+    GH_CHECKS_FIELDS,
+    "--",
+    String(number),
   ];
 }
 
@@ -221,6 +249,18 @@ export function answerOf(
   return { kind: "failed", reason: "gh could not get the pull request from GitHub" };
 }
 
+/**
+ * What `gh pr checks` came to, or null when it could not be read (including an
+ * older gh that does not know `event` or `--json`). gh exits 0 on pass, and
+ * may exit 1 on failing checks or 8 on pending checks while still printing
+ * JSON to stdout.
+ */
+export function checksAnswerOf(run: GhRun): PullRequestChecks | null {
+  if (run.notStarted || run.timedOut || run.tooLong) return null;
+  if (run.code !== 0 && run.code !== 1 && run.code !== 8) return null;
+  return readGhChecksAnswer(run.stdout);
+}
+
 export interface GhAskerOptions {
   /** The collector's environment: where gh is looked for, and what gh is given. */
   env: NodeJS.ProcessEnv;
@@ -244,7 +284,16 @@ export function createGhAsker(options: GhAskerOptions): AskGh {
       const binary = await findGhBinary(options.env, options.isExecutable, options.locations);
       if (binary === null) return { kind: "not-found" };
       const run = await runGhBinary(binary, ghArguments(target), { env, timeoutMs });
-      return answerOf(run, target, timeoutMs);
+      const answer = answerOf(run, target, timeoutMs);
+      if (answer.kind !== "found" || answer.pullRequest.checks.state === "none") return answer;
+      const checksRun = await runGhBinary(
+        binary,
+        ghChecksArguments(target.repository, answer.pullRequest.number),
+        { env, timeoutMs },
+      );
+      const checks = checksAnswerOf(checksRun);
+      if (checks === null) return answer;
+      return { kind: "found", pullRequest: { ...answer.pullRequest, checks } };
     } catch {
       return { kind: "failed", reason: "gh could not be run" };
     }

@@ -199,6 +199,61 @@ function stateOf(state: unknown, isDraft: unknown): PullRequestState | null {
   return null;
 }
 
+/** How `gh pr checks --json ...,bucket,...` categorises a check's state. */
+const BUCKET_STATE: Record<string, CheckState> = {
+  pass: "passing",
+  skipping: "passing",
+  fail: "failing",
+  cancel: "failing",
+  pending: "pending",
+};
+
+function checkStateOfEventEntry(entry: Record<string, unknown>): CheckState | null {
+  const fromBucket = BUCKET_STATE[textOf(entry.bucket)];
+  if (fromBucket !== undefined) return fromBucket;
+  const state = textOf(entry.state);
+  if (RUN_PASSED.has(state)) return "passing";
+  if (RUN_FAILED.has(state)) return "failing";
+  if (RUN_UNFINISHED.has(state)) return "pending";
+  return STATUS_STATE[state] ?? null;
+}
+
+/**
+ * How many checks are in each state from `gh pr checks --json
+ * name,workflow,event,state,bucket,startedAt`.
+ *
+ * Each entry carries the workflow event (such as `push` or `pull_request`),
+ * so a `push` run and a `pull_request` run of the same check stay distinct
+ * even when the older finished before the newer began, while two runs of one
+ * check for the same event count once, as the newest by `startedAt` (or listed
+ * later on a tie). Neither check names, workflows nor events are kept.
+ * Returns null when `stdout` is not a JSON array.
+ */
+export function readGhChecksAnswer(stdout: string): PullRequestChecks | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(data)) return null;
+  const latest = new Map<string, { startedAt: number; state: CheckState }>();
+  for (const entry of data) {
+    if (!isRecord(entry)) continue;
+    const state = checkStateOfEventEntry(entry);
+    if (state === null) continue;
+    const key = `${textOf(entry.workflow)}\0${textOf(entry.name)}\0${textOf(entry.event)}`;
+    const startedAt = timeOf(entry.startedAt) ?? -Infinity;
+    const prev = latest.get(key);
+    if (prev === undefined || startedAt >= prev.startedAt) {
+      latest.set(key, { startedAt, state });
+    }
+  }
+  const counts = { passing: 0, failing: 0, pending: 0 };
+  for (const { state } of latest.values()) counts[state] += 1;
+  return { state: checksStateOf(counts), ...counts };
+}
+
 /**
  * The pull request gh printed, in `repository`, or null when what it printed is
  * not one: not one JSON object, or without a number, a title or a state it

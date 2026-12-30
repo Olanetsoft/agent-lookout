@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-import { createGhAsker, GH_FIELDS, runGhBinary } from "@collector/github/gh";
+import { createGhAsker, GH_CHECKS_FIELDS, GH_FIELDS, runGhBinary } from "@collector/github/gh";
 import { tempDir, writeWindowsStub } from "@tests/support/node/tempFiles";
 
 // The gh runner against a stand-in gh: a shell script of the test's own, named
@@ -59,6 +59,124 @@ const ANSWERS: Record<string, unknown> = {
     isDraft: false,
     statusCheckRollup: [check("lint", "SUCCESS"), check("unit", "SUCCESS")],
   },
+  "push-then-pr": {
+    number: 53,
+    title: "Keep push failure visible",
+    state: "OPEN",
+    isDraft: false,
+    statusCheckRollup: [
+      {
+        ...check("unit", "FAILURE"),
+        startedAt: "2026-10-06T10:00:00Z",
+        completedAt: "2026-10-06T10:01:00Z",
+        detailsUrl: "https://github.com/example-org/storefront/actions/runs/100/job/1001",
+      },
+      {
+        ...check("unit", "SUCCESS"),
+        startedAt: "2026-10-06T10:20:00Z",
+        completedAt: "2026-10-06T10:21:00Z",
+        detailsUrl: "https://github.com/example-org/storefront/actions/runs/101/job/1011",
+      },
+    ],
+  },
+  "no-checks": {
+    number: 54,
+    title: "Docs tweak with no CI",
+    state: "OPEN",
+    isDraft: false,
+    statusCheckRollup: [],
+  },
+  "older-gh": {
+    number: 55,
+    title: "Fallback on older gh",
+    state: "OPEN",
+    isDraft: false,
+    statusCheckRollup: [check("lint", "SUCCESS"), check("unit", "FAILURE")],
+  },
+};
+
+/** What `gh pr checks --json` prints for each pull request number. */
+const CHECK_ANSWERS: Record<string, unknown> = {
+  "51": [
+    {
+      name: "lint",
+      workflow: "CI",
+      event: "pull_request",
+      state: "SUCCESS",
+      bucket: "pass",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+    {
+      name: "unit",
+      workflow: "CI",
+      event: "pull_request",
+      state: "FAILURE",
+      bucket: "fail",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+    {
+      name: "e2e",
+      workflow: "CI",
+      event: "pull_request",
+      state: "IN_PROGRESS",
+      bucket: "pending",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+    {
+      name: "preview",
+      workflow: "",
+      event: "",
+      state: "SUCCESS",
+      bucket: "pass",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+  ],
+  "52": [
+    {
+      name: "lint",
+      workflow: "CI",
+      event: "pull_request",
+      state: "QUEUED",
+      bucket: "pending",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+  ],
+  "49": [
+    {
+      name: "lint",
+      workflow: "CI",
+      event: "pull_request",
+      state: "SUCCESS",
+      bucket: "pass",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+    {
+      name: "unit",
+      workflow: "CI",
+      event: "pull_request",
+      state: "SUCCESS",
+      bucket: "pass",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+  ],
+  "53": [
+    {
+      name: "unit",
+      workflow: "CI",
+      event: "push",
+      state: "FAILURE",
+      bucket: "fail",
+      startedAt: "2026-10-06T10:00:00Z",
+    },
+    {
+      name: "unit",
+      workflow: "CI",
+      event: "pull_request",
+      state: "SUCCESS",
+      bucket: "pass",
+      startedAt: "2026-10-06T10:20:00Z",
+    },
+  ],
 };
 
 /** What gh writes when it is not signed in. */
@@ -85,12 +203,23 @@ async function standInGh(): Promise<StandInGh> {
   for (const [branch, answer] of Object.entries(ANSWERS)) {
     await writeFile(path.join(root, `${branch}.json`), JSON.stringify(answer));
   }
+  for (const [number, answer] of Object.entries(CHECK_ANSWERS)) {
+    await writeFile(path.join(root, `checks-${number}.json`), JSON.stringify(answer));
+  }
   if (process.platform === "win32") return windowsGh(root, log);
   const script = `#!/bin/sh
 for arg in "$@"; do printf '%s\\n' "$arg" >> "${log}"; done
 printf 'env %s %s %s [%s]\\n' "$GH_PROMPT_DISABLED" "$GH_NO_UPDATE_NOTIFIER" "$NO_COLOR" "$GH_FORCE_TTY" >> "${log}"
+if [ "$2" = "checks" ]; then
+  case "$8" in
+    51|52|49|53) /bin/cat "${root}/checks-$8.json" ;;
+    55) echo 'unknown JSON field: "event"' >&2; exit 1 ;;
+    *) echo "no checks reported" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 case "$8" in
-  open-failing|draft|merged) /bin/cat "${root}/$8.json" ;;
+  open-failing|draft|merged|push-then-pr|no-checks|older-gh) /bin/cat "${root}/$8.json" ;;
   none) echo 'no pull requests found for branch "none"' >&2; exit 1 ;;
   signed-out) printf 'To get started with GitHub CLI, please run:  gh auth login\\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\\n' >&2; exit 4 ;;
   slow) exec /bin/sleep 30 ;;
@@ -118,14 +247,21 @@ async function windowsGh(root: string, log: string): Promise<StandInGh> {
   const { GH_PROMPT_DISABLED, GH_NO_UPDATE_NOTIFIER, NO_COLOR, GH_FORCE_TTY = "" } = process.env;
   fs.appendFileSync(log, \`env \${GH_PROMPT_DISABLED} \${GH_NO_UPDATE_NOTIFIER} \${NO_COLOR} [\${GH_FORCE_TTY}]\\n\`);
   const fail = (text, code) => { fs.writeSync(2, text); process.exit(code); };
-  const branch = args[7];
-  if (["open-failing", "draft", "merged"].includes(branch)) {
-    write(fs.readFileSync(path.join(${JSON.stringify(root)}, branch + ".json"), "utf8"));
-  } else if (branch === "none") fail('no pull requests found for branch "none"\\n', 1);
-  else if (branch === "signed-out") fail(${JSON.stringify(SIGNED_OUT)}, 4);
-  else if (branch === "slow") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
-  else if (branch === "junk") write("<html><body>Something went wrong</body></html>\\n");
-  else if (branch === "waits") {
+  const target = args[7];
+  if (args[1] === "checks") {
+    if (["51", "52", "49", "53"].includes(target)) {
+      write(fs.readFileSync(path.join(${JSON.stringify(root)}, "checks-" + target + ".json"), "utf8"));
+    } else if (target === "55") fail('unknown JSON field: "event"\\n', 1);
+    else fail("no checks reported\\n", 1);
+    process.exit(0);
+  }
+  if (["open-failing", "draft", "merged", "push-then-pr", "no-checks", "older-gh"].includes(target)) {
+    write(fs.readFileSync(path.join(${JSON.stringify(root)}, target + ".json"), "utf8"));
+  } else if (target === "none") fail('no pull requests found for branch "none"\\n', 1);
+  else if (target === "signed-out") fail(${JSON.stringify(SIGNED_OUT)}, 4);
+  else if (target === "slow") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+  else if (target === "junk") write("<html><body>Something went wrong</body></html>\\n");
+  else if (target === "waits") {
     try { fs.readFileSync(0); } catch {}
     fail('no pull requests found for branch "waits"\\n', 1);
   } else fail("HTTP 502: Bad Gateway (https://api.github.com/graphql)\\n", 1);`,
@@ -178,8 +314,59 @@ describe("asking a stand-in gh", () => {
       "--",
       "open-failing",
       "env 1 1 1 []",
+      "pr",
+      "checks",
+      "--repo",
+      "github.com/example-org/storefront",
+      "--json",
+      GH_CHECKS_FIELDS,
+      "--",
+      "51",
+      "env 1 1 1 []",
       "",
     ]);
+  });
+
+  test("a failing push run that finished before the pull request run began stays failing via gh pr checks", async () => {
+    const gh = await standInGh();
+    expect(await askerFor(gh)(target("push-then-pr"))).toMatchObject({
+      kind: "found",
+      pullRequest: {
+        number: 53,
+        checks: { state: "failing", passing: 1, failing: 1, pending: 0 },
+      },
+    });
+  });
+
+  test("a pull request with no checks does not call gh pr checks", async () => {
+    const gh = await standInGh();
+    expect(await askerFor(gh)(target("no-checks"))).toMatchObject({
+      kind: "found",
+      pullRequest: { number: 54, checks: { state: "none", passing: 0, failing: 0, pending: 0 } },
+    });
+    expect((await readFile(gh.log, "utf8")).split("\n")).toEqual([
+      "pr",
+      "view",
+      "--repo",
+      "github.com/example-org/storefront",
+      "--json",
+      GH_FIELDS,
+      "--",
+      "no-checks",
+      "env 1 1 1 []",
+      "",
+    ]);
+  });
+
+  test("an older gh without event on pr checks falls back to statusCheckRollup", async () => {
+    const gh = await standInGh();
+    expect(await askerFor(gh)(target("older-gh"))).toMatchObject({
+      kind: "found",
+      pullRequest: {
+        number: 55,
+        checks: { state: "failing", passing: 1, failing: 1, pending: 0 },
+      },
+    });
   });
 
   test("a draft, with its checks pending", async () => {

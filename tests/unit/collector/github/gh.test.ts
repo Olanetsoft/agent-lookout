@@ -2,10 +2,13 @@ import { describe, expect, test } from "vitest";
 
 import {
   answerOf,
+  checksAnswerOf,
   findGhBinary,
+  GH_CHECKS_FIELDS,
   GH_FIELDS,
   GH_LOCATIONS,
   ghArguments,
+  ghChecksArguments,
   ghEnvironment,
   type GhRun,
 } from "@collector/github/gh";
@@ -40,6 +43,20 @@ describe("what gh is asked", () => {
       "checkout-flow",
     ]);
     expect(GH_FIELDS).toBe("number,title,state,isDraft,statusCheckRollup");
+  });
+
+  test("the pull request's checks, by repository and pull request number after --", () => {
+    expect(ghChecksArguments(TARGET.repository, 51)).toEqual([
+      "pr",
+      "checks",
+      "--repo",
+      "github.com/example-org/storefront",
+      "--json",
+      GH_CHECKS_FIELDS,
+      "--",
+      "51",
+    ]);
+    expect(GH_CHECKS_FIELDS).toBe("name,workflow,event,state,bucket,startedAt");
   });
 
   test("gh is given the collector's environment, without Agent Lookout's own settings, and with its prompts, update checks, colours and debugging off", () => {
@@ -196,5 +213,41 @@ describe("what an answer comes to", () => {
   test("what gh said is never repeated in a reason", () => {
     const answer = answerOf(ran({ code: 2, stderr: "token ghp_example1234 was refused" }), TARGET);
     expect(JSON.stringify(answer)).not.toContain("ghp_");
+  });
+
+  test("checksAnswerOf accepts exit 0, 1 or 8 with JSON and returns null on error or older gh", () => {
+    const json = JSON.stringify([
+      {
+        name: "unit",
+        workflow: "CI",
+        event: "push",
+        state: "FAILURE",
+        bucket: "fail",
+        startedAt: "2026-10-06T10:00:00Z",
+      },
+      {
+        name: "unit",
+        workflow: "CI",
+        event: "pull_request",
+        state: "SUCCESS",
+        bucket: "pass",
+        startedAt: "2026-10-06T10:20:00Z",
+      },
+    ]);
+    for (const code of [0, 1, 8]) {
+      expect(checksAnswerOf(ran({ code, stdout: json }))).toEqual({
+        state: "failing",
+        passing: 1,
+        failing: 1,
+        pending: 0,
+      });
+    }
+    expect(
+      checksAnswerOf(ran({ code: 1, stderr: 'unknown JSON field: "event"\n', stdout: "" })),
+    ).toBeNull();
+    expect(checksAnswerOf(ran({ code: 4, stdout: json }))).toBeNull();
+    expect(checksAnswerOf(ran({ timedOut: true, stdout: json }))).toBeNull();
+    expect(checksAnswerOf(ran({ tooLong: true }))).toBeNull();
+    expect(checksAnswerOf(ran({ notStarted: true }))).toBeNull();
   });
 });
