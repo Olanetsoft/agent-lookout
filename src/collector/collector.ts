@@ -15,6 +15,7 @@ import { createAutohandCodeAdapter } from "./adapters/autohand-code/index.ts";
 import { createClaudeCodeAdapter } from "./adapters/claude-code/index.ts";
 import { createClineAdapter } from "./adapters/cline/index.ts";
 import { createCodexAdapter } from "./adapters/codex/index.ts";
+import { createCodexHookWaits } from "./adapters/codex/waits/hookWaits.ts";
 import { createContinueAdapter } from "./adapters/continue/index.ts";
 import { createCopilotCliAdapter } from "./adapters/copilot-cli/index.ts";
 import { createCrushAdapter } from "./adapters/crush/index.ts";
@@ -526,6 +527,8 @@ export function createCollector(options: CollectorOptions): Collector {
   // Codex, the Antigravity CLI, Antigravity, Mistral Vibe, Gemini CLI, OpenCode,
   // Qwen Code, Kilo Code and MiMo Code together: four reads a second, eight kept.
   const lastMessageLimits = createTailLimits();
+  // Active approval waits reported by the opt-in Codex hook over the local socket.
+  const codexHookWaits = createCodexHookWaits({ now });
   const localAdapters = options.adapters ?? [
     createClaudeCodeAdapter({
       env: options.env,
@@ -539,7 +542,13 @@ export function createCollector(options: CollectorOptions): Collector {
       lastMessageLimits,
       feedTimeoutMs: options.claudeFeedTimeoutMs,
     }),
-    createCodexAdapter({ env: options.env, now, pollIntervalMs: intervalMs, lastMessageLimits }),
+    createCodexAdapter({
+      env: options.env,
+      now,
+      pollIntervalMs: intervalMs,
+      lastMessageLimits,
+      hookWaits: codexHookWaits,
+    }),
     createAntigravityAdapter({
       env: options.env,
       now,
@@ -752,6 +761,7 @@ export function createCollector(options: CollectorOptions): Collector {
         // Read for each request, so a change in Settings holds for the next one.
         rules: () => settings.permissionRules(),
         settingsFile: settingsSetup.file,
+        onCodexEvent: (bodyText) => codexHookWaits.record(bodyText),
         ...options.answering,
       })
     : null;

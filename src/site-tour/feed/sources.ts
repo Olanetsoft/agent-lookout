@@ -57,8 +57,9 @@ export const CLAUDE_CODE_CAPABILITIES: SourceCapabilities = {
 export const CODEX_CAPABILITIES: SourceCapabilities = {
   "working-and-idle": { level: "yes" },
   "needs-you": {
-    level: "no",
-    reason: "Codex does not record approval waits, so a session waiting for you shows as working.",
+    level: "partly",
+    reason:
+      "With the opt-in Codex hook, after a 2s grace. Session-approved commands that run longer can still show briefly.",
   },
   finished: {
     level: "partly",
@@ -83,7 +84,7 @@ export const CODEX_CAPABILITIES: SourceCapabilities = {
   answer: {
     level: "no",
     reason:
-      "Codex records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.",
+      "Codex prompts are answered in Codex itself; the opt-in hook only reports waits and never holds Codex's prompt.",
   },
 };
 
@@ -629,7 +630,7 @@ export const CONTINUE_CAPABILITIES: SourceCapabilities = {
 
 /** The sentence the Codex adapter says of waits, beside its sessions. */
 export const CODEX_NEEDS_YOU_NOTE =
-  "Codex's session files do not record when it is waiting for your approval, so a Codex session that is waiting for you shows as working.";
+  "Without the opt-in Codex hook, a session waiting for your approval shows as working.";
 
 export const CRUSH_CAPABILITIES: SourceCapabilities = {
   "working-and-idle": {

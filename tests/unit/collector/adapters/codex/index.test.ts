@@ -11,6 +11,10 @@ import {
   OLDER_CODEX_NOTE,
   RECHECK_MS,
 } from "@collector/adapters/codex/index";
+import {
+  CODEX_WAIT_GRACE_MS,
+  createCodexHookWaits,
+} from "@collector/adapters/codex/waits/hookWaits";
 import type { ReadOnlyIo } from "@collector/files/readOnlyIo";
 import { INDEX_PROMPT_REFRESH_MS, INDEX_REFRESH_MS } from "@collector/adapters/codex/rollouts";
 import { FINISHED_RETENTION_MS } from "@core/sessions/retention";
@@ -536,7 +540,7 @@ describe("when Codex is read", () => {
       lookingIn: "Looking for Codex sessions in ~/.codex/sessions.",
     });
     expect(NEEDS_YOU_NOTE).toBe(
-      "Codex's session files do not record when it is waiting for your approval, so a Codex session that is waiting for you shows as working.",
+      "Without the opt-in Codex hook, a session waiting for your approval shows as working.",
     );
   });
 
@@ -1817,5 +1821,87 @@ describe("desktop app names from state_5.sqlite", () => {
     expect(byId[`codex:${second}`]).toBe("Renamed in index");
     // Prompt-derived title is dropped, falling back to folder name.
     expect(byId[`codex:${promptNamed}`]).toBe("demo-app");
+  });
+
+  test("overlays opt-in hook approval waits after the 2s grace and clears them when work resumes", async () => {
+    const clock = handClock(NOW);
+    const files = emptyCodex();
+    const sessionFile = addSession(files, {
+      thread: ids.working,
+      lines: linesFor("demo", ids.working, [[NOW - 2 * MINUTE, "task_started"]]),
+      lock: true,
+      mtimeMs: NOW - 10_000,
+    });
+    const subagentId = threadId("99");
+    const subagentFile = addSession(files, {
+      thread: subagentId,
+      lines: [
+        metaLine(NOW - MINUTE, {
+          id: subagentId,
+          cwd: "/Users/example/code/demo",
+          source: { subagent: "review" },
+          parent_thread_id: ids.working,
+        }),
+        turnLine(NOW - 10_000, "task_started"),
+      ],
+      lock: true,
+      mtimeMs: NOW - 10_000,
+    });
+
+    const hookWaits = createCodexHookWaits({ now: clock.now });
+    const adapter = codexAdapterFor(files, { now: clock.now, hookWaits });
+
+    // Without a hook event, the session is working as before.
+    expect((await adapter.poll()).sessions[0]?.status).toBe("working");
+
+    // PermissionRequest starts a wait; hidden inside the 2s grace window.
+    const waitAt = clock.now();
+    hookWaits.record(
+      JSON.stringify({ hook_event_name: "PermissionRequest", session_id: ids.working }),
+    );
+    clock.advance(CODEX_WAIT_GRACE_MS - 1);
+    expect((await adapter.poll()).sessions[0]?.status).toBe("working");
+
+    // A subagent write does not clear the parent's approval wait.
+    clock.advance(1);
+    files.append(subagentFile, `${turnLine(clock.now(), "task_complete")}\n`, {
+      mtimeMs: clock.now(),
+    });
+    const waiting = (await adapter.poll()).sessions[0];
+    expect(waiting?.status).toBe("needs-you");
+    expect(waiting?.waitingReason).toBe("permission");
+    expect(waiting?.statusSince).toBe(waitAt);
+
+    // PostToolUse clears the wait immediately on the next poll.
+    hookWaits.record(JSON.stringify({ hook_event_name: "PostToolUse", session_id: ids.working }));
+    const resumed = (await adapter.poll()).sessions[0];
+    expect(resumed?.status).toBe("working");
+    expect(resumed).not.toHaveProperty("waitingReason");
+
+    // A second wait is cleared if the session's own rollout file writes past waitAt.
+    clock.advance(5_000);
+    hookWaits.record(
+      JSON.stringify({ hook_event_name: "PermissionRequest", session_id: ids.working }),
+    );
+    clock.advance(CODEX_WAIT_GRACE_MS);
+    expect((await adapter.poll()).sessions[0]?.status).toBe("needs-you");
+
+    clock.advance(1_000);
+    files.append(sessionFile, `${agentMessageLine(clock.now(), "ok")}\n`, {
+      mtimeMs: clock.now(),
+    });
+    expect((await adapter.poll()).sessions[0]?.status).toBe("working");
+
+    // Transitioning to idle also clears any stored wait.
+    clock.advance(5_000);
+    hookWaits.record(
+      JSON.stringify({ hook_event_name: "PermissionRequest", session_id: ids.working }),
+    );
+    clock.advance(CODEX_WAIT_GRACE_MS);
+    files.append(sessionFile, `${turnLine(clock.now(), "task_complete")}\n`, {
+      mtimeMs: clock.now() - 10_000,
+    });
+    expect((await adapter.poll()).sessions[0]?.status).toBe("idle");
+    expect(hookWaits.size).toBe(0);
   });
 });

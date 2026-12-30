@@ -37,6 +37,12 @@ export interface CodexSessionInput {
   live: CodexLiveness;
   /** The file's modified time, as the `lstat` made before reading it gave it. */
   writtenAt?: number;
+  /**
+   * When the opt-in Codex hook reported an approval wait that has outlasted
+   * the grace period and has not ended yet. Applied only while the file says
+   * the session is working.
+   */
+  waitingSince?: number | null;
   now: number;
 }
 
@@ -44,12 +50,15 @@ export interface CodexSessionInput {
  * One Codex session in the shared model.
  *
  * - The status comes from the last turn line and whether Codex has the session
- *   open (`mapCodexStatus`, `codexLiveness`). It is never "needs-you".
+ *   open (`mapCodexStatus`, `codexLiveness`). While the file says the session is
+ *   working and the opt-in Codex hook has reported an ongoing approval wait,
+ *   the status becomes `"needs-you"` with `waitingReason: "permission"`.
  * - The app comes from the program that created the session and its `source`
  *   (`mapCodexSurface`).
- * - The status time is the last turn line's time while the session is open.
- *   A session that has ended, or has not begun a turn, has been so since its
- *   last line. An unknown status has no time.
+ * - The status time is when the approval wait began while waiting, otherwise
+ *   the last turn line's time while the session is open. A session that has
+ *   ended, or has not begun a turn, has been so since its last line. An unknown
+ *   status has no time.
  * - The last write is the file's modified time: every line Codex adds moves
  *   it on. A time that could not be right, or that is before the session
  *   began, is not known.
@@ -63,11 +72,18 @@ export function codexSession(input: CodexSessionInput): Session {
   const id = `${SOURCE_ID}:${threadId}`;
   const cwd = state.meta?.cwd ?? null;
   const project = projectOf(cwd);
-  const status = mapCodexStatus({ lastTurn: state.lastTurn, live });
+  const fileStatus = mapCodexStatus({ lastTurn: state.lastTurn, live });
+  const waitingSince =
+    fileStatus === "working" && input.waitingSince != null
+      ? plausibleTime(input.waitingSince, now)
+      : null;
+  const status = waitingSince !== null ? "needs-you" : fileStatus;
 
   const startedAt = plausibleTime(parseCodexTime(state.meta?.timestamp), now);
   let statusSince: number | null = null;
-  if (status === "working" || (status === "idle" && state.lastTurn !== null)) {
+  if (waitingSince !== null) {
+    statusSince = waitingSince;
+  } else if (status === "working" || (status === "idle" && state.lastTurn !== null)) {
     statusSince = plausibleTime(state.lastTurnAt, now);
   } else if (status === "idle" || status === "finished") {
     statusSince = plausibleTime(state.lastLineAt, now);
@@ -95,6 +111,7 @@ export function codexSession(input: CodexSessionInput): Session {
     links: {},
     stale: isStale({ status, statusSince }, now),
   };
+  if (waitingSince !== null) session.waitingReason = "permission";
   // The system gives the time with a fraction of a millisecond. A file cannot
   // have been written to before its session began.
   const writtenAt =

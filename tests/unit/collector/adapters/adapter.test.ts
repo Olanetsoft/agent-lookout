@@ -486,7 +486,7 @@ describe("each declaration agrees with what its adapter does", () => {
       ),
     );
     expect(mapped).toEqual(new Set(["working", "idle", "finished", "unknown"]));
-    expect(CODEX_CAPABILITIES["needs-you"].level).toBe("no");
+    expect(CODEX_CAPABILITIES["needs-you"].level).toBe("partly");
     expect(CODEX_CAPABILITIES.failed.level).toBe("no");
   });
 

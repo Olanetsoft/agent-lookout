@@ -554,7 +554,7 @@ const CODEX_FACTS = (read: string) => [
 ];
 
 const NEEDS_YOU_NOTE =
-  "Codex's session files do not record when it is waiting for your approval, so a Codex session that is waiting for you shows as working.";
+  "Without the opt-in Codex hook, a session waiting for your approval shows as working.";
 
 test("a Codex that is not on this computer is a calm Not found card that names where it looked", async () => {
   const missing: SourceHealth = {

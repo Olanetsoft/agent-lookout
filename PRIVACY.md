@@ -232,7 +232,7 @@ Stopping keeps the conversation: it touches no transcript and no file under `~/.
 
 ### Codex's files
 
-Agent Lookout reads Codex's folder: the one `AGENT_LOOKOUT_CODEX_HOME` names, otherwise the one Codex's own `CODEX_HOME` names, otherwise `~/.codex`. It runs no Codex program, changes no Codex setting and installs no hook. None of these files is documented by Codex. [docs/adapters/codex.md](docs/adapters/codex.md) records where each one comes from.
+Agent Lookout reads Codex's folder: the one `AGENT_LOOKOUT_CODEX_HOME` names, otherwise the one Codex's own `CODEX_HOME` names, otherwise `~/.codex`. By default it runs no Codex program, changes no Codex setting and installs no hook. If you choose to configure the opt-in Codex hook (`plugins/codex-agent-lookout/`), it sends `PermissionRequest`, `PostToolUse` and `Stop` events to Agent Lookout's local Unix socket (`POST /hooks/codex-event`) on this computer only and returns at once with no output; Agent Lookout reads only `hook_event_name` and `session_id` from each event, keeps active waits in memory only, and discards `tool_name`, `tool_input`, `cwd`, `turn_id` and all other fields. None of these files is documented by Codex. [docs/adapters/codex.md](docs/adapters/codex.md) records where each one comes from.
 
 When the folder is not there, Agent Lookout looks for it again once a minute, or on every poll when `AGENT_LOOKOUT_CODEX_HOME` names it, and reads nothing else for Codex.
 

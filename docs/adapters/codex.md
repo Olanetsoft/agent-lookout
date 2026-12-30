@@ -175,11 +175,17 @@ Also left out: a session whose last turn line was imported from another agent. I
 | None yet: the file holds only `session_meta` and the like        | Idle                                                          | Finished  |
 | Any other `task_` or `turn_` type, or none within the last 8 MiB | Unknown                                                       | Unknown   |
 
-A Codex session is never shown as needing you. The status time is the turn line's time, or the last line's time for a session that is finished or has not begun a turn.
+Without the opt-in hook, a Codex session is never shown as needing you. With the opt-in hook in `plugins/codex-agent-lookout/` configured in `~/.codex/hooks.json` and trusted in `/hooks`, a working session becomes Needs you (`waitingReason: "permission"`) once a `PermissionRequest` event has held for 2 seconds without `PostToolUse`, `Stop`, `PreModelRequest`, `UserPromptSubmit`, `SessionEnd` or a newer write to the session's own rollout file. The status time is when the wait began while waiting, otherwise the turn line's time, or the last line's time for a session that is finished or has not begun a turn.
+
+## Opt-in approval-wait hook
+
+`plugins/codex-agent-lookout/hooks/notify-agent-lookout.sh` is an opt-in POSIX `sh` script for Codex's `PermissionRequest`, `PostToolUse` and `Stop` hooks (`plugins/codex-agent-lookout/hooks/hooks.json`). It sends stdin to Agent Lookout's local Unix socket (`POST /hooks/codex-event`, `X-Agent-Lookout-Hook: codex-event`) and returns at once with empty stdout and exit 0, so Codex's own approval prompt is never held up or answered by Agent Lookout.
+
+Agent Lookout keeps only `hook_event_name` and `session_id` (lowercased) from each event, in memory (`src/collector/adapters/codex/waits/hookWaits.ts`), and discards `tool_name`, `tool_input`, `cwd`, `turn_id` and every other field. Because Codex also runs `PermissionRequest` for commands and patches already approved for the session (`approvals.rs`), Agent Lookout waits 2 seconds with no end signal before showing Needs you. A session-approved command that runs longer than 2 seconds can still show briefly until `PostToolUse`, `Stop`, or a write to the session's own rollout file clears it.
 
 ## Known gaps
 
-- A session waiting for approval shows as working. Codex does not write approval waits to its files. Only hooks can see them, and hooks need setup.
+- Without the opt-in Codex hook, a session waiting for approval shows as working, because Codex does not write approval waits to its files. With the opt-in hook, a session-approved command that runs longer than 2 seconds can still show as Needs you briefly until it finishes or the rollout file moves on.
 - A session whose Codex crashed in the middle of a turn shows as working until the next Codex start removes its lock.
 - Finished means no Codex process has the session open. A thread the IDE extension or the desktop app has unloaded shows as finished while it is still in that app's list.
 - On Codex older than 0.155 there is no lock folder. Finished cannot be told from idle, which the Sources view says, sessions leave the list 24 hours after their last line, and a session resumed while Agent Lookout runs, in a folder older than yesterday, is not found until Agent Lookout is started again.

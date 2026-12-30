@@ -3,6 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
 import path from "node:path";
 
+import { CODEX_HOOK_HEADER_VALUE, CODEX_HOOK_PATH } from "../adapters/codex/waits/hookWaits.ts";
 import { readRequestBody } from "../handler.ts";
 import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
 
@@ -19,12 +20,17 @@ import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
  * leaves it be, and tries again later (`answering.ts`), and a socket nobody
  * answers on is a leftover, replaced.
  *
- * It takes one kind of request: `POST /hooks/permission-request`, with the
- * header `X-Agent-Lookout-Hook: permission-request`, a JSON body of at most 1
- * MiB, which is the input Claude Code gives the hook. Anything else, and any
- * request that cannot be read, is answered at once with an empty 200, which
- * the hook prints nothing for, so the session's own prompt decides. The rest
- * is the held requests' to answer (`heldAsks.ts`).
+ * It takes two kinds of request:
+ * - `POST /hooks/permission-request`, with `X-Agent-Lookout-Hook: permission-request`,
+ *   a JSON body of at most 1 MiB, which is the input Claude Code gives the hook.
+ *   Held until answered or let go (`heldAsks.ts`).
+ * - `POST /hooks/codex-event`, with `X-Agent-Lookout-Hook: codex-event`, a JSON
+ *   body from the opt-in Codex hook. Handed to `onCodexEvent` and answered at
+ *   once with an empty 200, so Codex's own prompt is never held up.
+ *
+ * Anything else, and any request that cannot be read, is answered at once with
+ * an empty 200, which a hook prints nothing for, so the session's own prompt
+ * decides.
  */
 
 export const HOOK_PATH = "/hooks/permission-request";
@@ -49,6 +55,8 @@ export const ANOTHER_COPY =
 export interface HookSocketOptions {
   socketPath: string;
   asks: Pick<HeldAsks, "receive" | "noteRequest" | "dropAll">;
+  /** Called with the raw JSON body of each opt-in Codex hook event. */
+  onCodexEvent?: (bodyText: string) => void;
   maxBodyBytes?: number;
   bodyTimeoutMs?: number;
   /** The user the socket's folder must belong to. Defaults to this process's. */
@@ -102,17 +110,32 @@ function header(req: IncomingMessage, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Whether a request is the one kind the socket takes, before its body is read. */
-export function isHookRequest(req: Pick<IncomingMessage, "method" | "url" | "headers">): boolean {
-  if (req.method !== "POST" || req.url !== HOOK_PATH) return false;
+function isJsonHookRequest(
+  req: Pick<IncomingMessage, "method" | "url" | "headers">,
+  expectedPath: string,
+  expectedHeaderValue: string,
+): boolean {
+  if (req.method !== "POST" || req.url !== expectedPath) return false;
   // A page in a browser cannot reach a Unix socket. A request that says it came from one did not come from the hook.
   if (req.headers.origin !== undefined) return false;
-  if (header(req as IncomingMessage, HOOK_HEADER) !== HOOK_HEADER_VALUE) return false;
+  if (header(req as IncomingMessage, HOOK_HEADER) !== expectedHeaderValue) return false;
   const type = header(req as IncomingMessage, "content-type")
     ?.split(";", 1)[0]
     ?.trim()
     .toLowerCase();
   return type === "application/json";
+}
+
+/** Whether a request is a Claude Code permission hook request, before its body is read. */
+export function isHookRequest(req: Pick<IncomingMessage, "method" | "url" | "headers">): boolean {
+  return isJsonHookRequest(req, HOOK_PATH, HOOK_HEADER_VALUE);
+}
+
+/** Whether a request is an opt-in Codex hook event, before its body is read. */
+export function isCodexHookRequest(
+  req: Pick<IncomingMessage, "method" | "url" | "headers">,
+): boolean {
+  return isJsonHookRequest(req, CODEX_HOOK_PATH, CODEX_HOOK_HEADER_VALUE);
 }
 
 /** The open response, as the held requests see it. */
@@ -153,7 +176,9 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
   let server: http.Server | null = null;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!isHookRequest(req)) {
+    const isPermission = isHookRequest(req);
+    const isCodex = !isPermission && isCodexHookRequest(req);
+    if (!isPermission && !isCodex) {
       req.resume();
       sendNothing(res);
       return;
@@ -169,6 +194,11 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
     clearTimeout(timer);
     if (!body.ok) {
       req.resume();
+      sendNothing(res);
+      return;
+    }
+    if (isCodex) {
+      options.onCodexEvent?.(body.text);
       sendNothing(res);
       return;
     }
