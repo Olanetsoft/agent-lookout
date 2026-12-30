@@ -10,6 +10,7 @@ import {
   CODEX_HOOK_HEADER_VALUE,
   CODEX_HOOK_PATH,
 } from "@collector/adapters/codex/waits/hookWaits";
+import { DROID_HOOK_HEADER_VALUE, DROID_HOOK_PATH } from "@collector/adapters/droid/hookStates";
 import {
   ANOTHER_COPY,
   createHookSocket,
@@ -295,4 +296,31 @@ test("an opt-in Codex hook event is forwarded and answered immediately with an e
     body: payload,
   });
   expect(onCodexEvent).not.toHaveBeenCalled();
+});
+
+test("an opt-in Droid hook event is forwarded and answered immediately with an empty 200", async () => {
+  const dir = path.join(await tempDir(), "al");
+  const socketPath = path.join(dir, "answer.sock");
+  const stand = standInAsks();
+  const onDroidEvent = vi.fn();
+  const socket = createHookSocket({ socketPath, asks: stand.asks, onDroidEvent });
+  expect(await socket.start()).toEqual({ ok: true });
+  onTestFinished(() => socket.close());
+
+  const payload = JSON.stringify({
+    hook_event_name: "Notification",
+    session_id: UUID,
+    notification_type: "permission_prompt",
+  });
+  const response = await send(socketPath, {
+    path: DROID_HOOK_PATH,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Agent-Lookout-Hook": DROID_HOOK_HEADER_VALUE,
+    },
+    body: payload,
+  });
+  expect(response).toEqual({ status: 200, body: "" });
+  expect(onDroidEvent).toHaveBeenCalledWith(payload);
+  expect(stand.asks.receive).not.toHaveBeenCalled();
 });

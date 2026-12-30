@@ -176,7 +176,7 @@ So while any of them runs, every session shows as unknown, even one closed long 
 
 ### Why nothing shows as working or waiting
 
-Nothing Droid writes to a session's files says what it is doing. The SDKs' lists have no status (`py:discovery.py:123-175`; `ts:node.js, listSessions`), and the daemon, which can list the open sessions, is asked with a Factory API key (`ts-repo:docs/typescript-sdk-reference.md:53`, `:913`). Droid's hooks could tell, as [A hook, later](#a-hook-later) says.
+Nothing Droid writes to a session's files says what it is doing. The SDKs' lists have no status (`py:discovery.py:123-175`; `ts:node.js, listSessions`), and the daemon, which can list the open sessions, is asked with a Factory API key (`ts-repo:docs/typescript-sdk-reference.md:53`, `:913`). The opt-in Droid plugin can report live statuses, as [Opt-in Droid plugin](#opt-in-droid-plugin) says.
 
 ## Names
 
@@ -192,9 +192,11 @@ The files are read as on any system, from `%USERPROFILE%\.factory\sessions`, and
 
 An Agent Lookout in WSL pointed at Windows' `.factory` runs `ps` in Linux, which cannot see `droid.exe`, so each session there shows as finished, except in the seconds after each write, when every session shows as unknown. A `C:\` folder is not a full path in Linux, so such a session is named `droid:<id>`.
 
-## A hook, later
+## Opt-in Droid plugin
 
-Droid documents hooks that could tell working, waiting and finished apart: `Notification` when it needs your permission or asks you a question, `Stop` when it has finished responding, and `SessionStart` and `SessionEnd` (`docs:reference/hooks-reference.mdx:215-277`). Using one needs a plugin of Agent Lookout's in Droid, which changes what Droid runs, and questions answered first, such as which session a hook's `session_id` names. That is a separate, opt-in change, in an issue of its own.
+`plugins/droid-agent-lookout/hooks/notify-agent-lookout.sh` is an opt-in POSIX `sh` hook script for Droid's `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop` and `SessionEnd` hooks (`plugins/droid-agent-lookout/hooks/hooks.json`). Before sending anything, it strips stdin to only `hook_event_name`, `session_id` and `notification_type` (never forwarding `prompt`, `tool_input`, `tool_response`, `message` or `transcript_path`), posts that JSON object to Agent Lookout's local Unix socket (`POST /hooks/droid-event`, `X-Agent-Lookout-Hook: droid-event`), prints nothing and always exits 0 so Droid behaves as before.
+
+While a `droid` process may be running, Agent Lookout overlays the newest hook state onto the matching session (`src/collector/adapters/droid/hookStates.ts`): `working` on `UserPromptSubmit`, `PreToolUse` and `PostToolUse`; `needs-you` on `Notification` with `permission_prompt` (`permission`) or `elicitation_dialog` (`question`); `idle` on `Stop`, `SessionStart` and `Notification` with `idle_prompt`; and `finished` on `SessionEnd`. Because no hook fires when a permission prompt or question is answered, an open `needs-you` wait also moves back to `working` once the session's own `.jsonl` file is written after the wait began. Without the plugin, or where Agent Lookout opens no local Unix socket (Windows, `AGENT_LOOKOUT_ANSWER=off`, or `AGENT_LOOKOUT_CLAUDE_HOME` set without `AGENT_LOOKOUT_ANSWER_SOCKET`), Droid sessions behave as before.
 
 ## Where Factory's material disagrees
 

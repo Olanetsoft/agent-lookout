@@ -1254,17 +1254,17 @@ describe("each declaration agrees with what its adapter does", () => {
     expect(KIMCHI_CAPABILITIES.answer.level).toBe("no");
   });
 
-  test("Droid: a session is unknown or finished, and never working, idle, waiting or failed", () => {
+  test("Droid: without the opt-in hook a session is unknown or finished, and with it reports working, idle, and needs-you", () => {
     expect(statuses([mapDroidStatus(true), mapDroidStatus(false)])).toEqual(
       new Set(["unknown", "finished"]),
     );
-    expect(DROID_CAPABILITIES["working-and-idle"].level).toBe("no");
-    expect(DROID_CAPABILITIES["needs-you"].level).toBe("no");
+    expect(DROID_CAPABILITIES["working-and-idle"].level).toBe("partly");
+    expect(DROID_CAPABILITIES["needs-you"].level).toBe("partly");
     expect(DROID_CAPABILITIES.failed.level).toBe("no");
     expect(DROID_CAPABILITIES.finished.level).toBe("partly");
   });
 
-  test("Droid: a session has its folder's name, and no time of its last write, tokens, jump, stop or link", () => {
+  test("Droid: without the opt-in hook a session has its folder's name, and no time of its last write, tokens, jump, stop or link", () => {
     const session = droidSession({
       file: { id: "00000000-0000-4000-8000-000000000001", cwd: "/Users/example/code/demo" },
       open: true,
@@ -1282,7 +1282,7 @@ describe("each declaration agrees with what its adapter does", () => {
     }
     expect(session.links).toEqual({});
     expect(DROID_CAPABILITIES.names.level).toBe("partly");
-    expect(DROID_CAPABILITIES["quiet-for"].level).toBe("no");
+    expect(DROID_CAPABILITIES["quiet-for"].level).toBe("partly");
     expect(DROID_CAPABILITIES.tokens.level).toBe("no");
     expect(DROID_CAPABILITIES.jump.level).toBe("no");
     expect(DROID_CAPABILITIES.stop.level).toBe("no");

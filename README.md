@@ -80,7 +80,7 @@ Claude Code, Codex (desktop app) and Antigravity have been checked against live 
 | Unreal Agent     | No        | No     | Yes       | No     | No     | No     |
 | Autohand Code    | Partly    | Partly | Partly    | No     | No     | No     |
 | DeepSeek Harness | Partly    | No     | Partly    | No     | No     | No     |
-| Droid            | No        | No     | No        | No     | No     | No     |
+| Droid            | Partly    | No     | Partly    | No     | No     | No     |
 | Grok Build       | Partly    | Partly | Partly    | No     | No     | No     |
 | Oh My Pi         | Partly    | No     | Partly    | No     | No     | No     |
 | Muse Code        | Partly    | No     | Partly    | No     | No     | No     |
