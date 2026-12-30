@@ -17,6 +17,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ### Fixed
 
+- With `AGENT_LOOKOUT_PULL_REQUESTS=on` and `gh` 2.50 or newer, pull request checks now also ask `gh pr checks` for each check's workflow event, so a failing `push` run that finished before the `pull_request` run began still shows as failing and overlapping runs of one event count once. Older `gh` versions fall back to `statusCheckRollup`. (#506)
 - OpenCode, Kilo Code, MiMo Code, Hermes Agent, Goose and Crush database readers now check the database and its `-wal` and `-shm` files with `lstat` again before running a second `sqlite3` query, so closing a database between the two queries opens the second read-only with `immutable=1` instead of leaving an empty `-wal`. (#148)
 - With one Claude Code session open in two processes and a permission rule answering both prompts, each process's answer is kept until that process's own registry file moves on, so the older process's wait is no longer shown in Needs you or counted in Waits and the Events log when the newer process moves on first. (#522)
 - An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)
