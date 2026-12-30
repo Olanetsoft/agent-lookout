@@ -47,4 +47,41 @@ describe("a Droid session", () => {
       expect(droidSession({ file, open: false, writtenAt, now: NOW }).statusSince).toBeNull();
     }
   });
+
+  test("applies opt-in hook states while Droid may have the session open", () => {
+    const working = droidSession({
+      file,
+      open: true,
+      writtenAt: NOW - 5_000,
+      hookState: { status: "working", at: NOW - 10_000 },
+      now: NOW,
+    });
+    expect(working.status).toBe("working");
+    expect(working.statusSince).toBe(NOW - 10_000);
+    expect(working.lastWriteAt).toBe(NOW - 5_000);
+
+    const waiting = droidSession({
+      file,
+      open: true,
+      writtenAt: NOW - 5_000,
+      hookState: { status: "needs-you", waitingReason: "permission", at: NOW - 3_000 },
+      now: NOW,
+    });
+    expect(waiting.status).toBe("needs-you");
+    expect(waiting.waitingReason).toBe("permission");
+    expect(waiting.statusSince).toBe(NOW - 3_000);
+    expect(waiting).not.toHaveProperty("lastWriteAt");
+
+    // Once ps shows no droid running (open: false), finished wins over hookState.
+    const closed = droidSession({
+      file,
+      open: false,
+      writtenAt: NOW - 5_000,
+      hookState: { status: "working", at: NOW - 10_000 },
+      now: NOW,
+    });
+    expect(closed.status).toBe("finished");
+    expect(closed.statusSince).toBe(NOW - 5_000);
+    expect(closed).not.toHaveProperty("lastWriteAt");
+  });
 });

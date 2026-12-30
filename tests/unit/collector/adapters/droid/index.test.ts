@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { createDroidHookStates } from "@collector/adapters/droid/hookStates";
 import {
   BASIS,
   BASIS_CLOSED,
@@ -795,5 +796,55 @@ describe("the files it reads", () => {
     }).poll();
     expect([...methods].sort()).toEqual(["lstat", "openRegular", "readdir"]);
     expect(files.openHandles()).toBe(0);
+  });
+
+  test("overlays opt-in Droid hook states for working, needs-you, idle, and finished", async () => {
+    const clock = handClock(NOW);
+    const files = filesWith({ [FILE]: sessionText() }, NOW - 5_000);
+    const hookStates = createDroidHookStates({ now: clock.now });
+    const processes = standInProcesses({ ok: true, running: true });
+    const adapter = droidAdapterFor(files, { now: clock.now, processes, hookStates });
+
+    // Without hook events, behaves identically to before: unknown while droid runs.
+    expect((await adapter.poll()).sessions[0]?.status).toBe("unknown");
+
+    // UserPromptSubmit -> working with lastWriteAt.
+    hookStates.record(
+      JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: SESSION_ID }),
+    );
+    const working = (await adapter.poll()).sessions[0];
+    expect(working?.status).toBe("working");
+    expect(working?.statusSince).toBe(NOW);
+    expect(working?.lastWriteAt).toBe(NOW - 5_000);
+
+    // Notification (permission_prompt) -> needs-you (permission).
+    clock.advance(2_000);
+    hookStates.record(
+      JSON.stringify({
+        hook_event_name: "Notification",
+        session_id: SESSION_ID,
+        notification_type: "permission_prompt",
+      }),
+    );
+    const waiting = (await adapter.poll()).sessions[0];
+    expect(waiting?.status).toBe("needs-you");
+    expect(waiting?.waitingReason).toBe("permission");
+
+    // Next write to the session file clears the wait back to working.
+    clock.advance(2_000);
+    files.append(FILE, `${messageLine("tool done")}\n`, { mtimeMs: clock.now() });
+    const resumed = (await adapter.poll()).sessions[0];
+    expect(resumed?.status).toBe("working");
+    expect(resumed).not.toHaveProperty("waitingReason");
+
+    // Stop -> idle.
+    clock.advance(2_000);
+    hookStates.record(JSON.stringify({ hook_event_name: "Stop", session_id: SESSION_ID }));
+    expect((await adapter.poll()).sessions[0]?.status).toBe("idle");
+
+    // SessionEnd -> finished even while another droid process runs.
+    clock.advance(2_000);
+    hookStates.record(JSON.stringify({ hook_event_name: "SessionEnd", session_id: SESSION_ID }));
+    expect((await adapter.poll()).sessions[0]?.status).toBe("finished");
   });
 });

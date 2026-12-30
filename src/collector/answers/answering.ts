@@ -98,6 +98,8 @@ export interface AnsweringOptions {
   settingsFile?: string;
   /** Called with the raw JSON body of each opt-in Codex hook event sent over the local socket. */
   onCodexEvent?: (bodyText: string) => void;
+  /** Called with the raw JSON body of each opt-in Droid hook event sent over the local socket. */
+  onDroidEvent?: (bodyText: string) => void;
 }
 
 /** How often a copy that found another answering looks whether that one has quit. */
@@ -158,6 +160,7 @@ export function createAnswering(options: AnsweringOptions): Answering {
     socketPath: setup.socketPath,
     asks,
     onCodexEvent: options.onCodexEvent,
+    onDroidEvent: options.onDroidEvent,
     ownFolder: setup.ownFolder,
   });
   let problem: string | null = null;

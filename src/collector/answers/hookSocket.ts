@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 
 import { CODEX_HOOK_HEADER_VALUE, CODEX_HOOK_PATH } from "../adapters/codex/waits/hookWaits.ts";
+import { DROID_HOOK_HEADER_VALUE, DROID_HOOK_PATH } from "../adapters/droid/hookStates.ts";
 import { readRequestBody } from "../handler.ts";
 import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
 
@@ -20,13 +21,16 @@ import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
  * leaves it be, and tries again later (`answering.ts`), and a socket nobody
  * answers on is a leftover, replaced.
  *
- * It takes two kinds of request:
+ * It takes three kinds of request:
  * - `POST /hooks/permission-request`, with `X-Agent-Lookout-Hook: permission-request`,
  *   a JSON body of at most 1 MiB, which is the input Claude Code gives the hook.
  *   Held until answered or let go (`heldAsks.ts`).
  * - `POST /hooks/codex-event`, with `X-Agent-Lookout-Hook: codex-event`, a JSON
  *   body from the opt-in Codex hook. Handed to `onCodexEvent` and answered at
  *   once with an empty 200, so Codex's own prompt is never held up.
+ * - `POST /hooks/droid-event`, with `X-Agent-Lookout-Hook: droid-event`, a JSON
+ *   body from the opt-in Droid hook. Handed to `onDroidEvent` and answered at
+ *   once with an empty 200, so Droid is never delayed or altered.
  *
  * Anything else, and any request that cannot be read, is answered at once with
  * an empty 200, which a hook prints nothing for, so the session's own prompt
@@ -57,6 +61,8 @@ export interface HookSocketOptions {
   asks: Pick<HeldAsks, "receive" | "noteRequest" | "dropAll">;
   /** Called with the raw JSON body of each opt-in Codex hook event. */
   onCodexEvent?: (bodyText: string) => void;
+  /** Called with the raw JSON body of each opt-in Droid hook event. */
+  onDroidEvent?: (bodyText: string) => void;
   maxBodyBytes?: number;
   bodyTimeoutMs?: number;
   /** The user the socket's folder must belong to. Defaults to this process's. */
@@ -138,6 +144,13 @@ export function isCodexHookRequest(
   return isJsonHookRequest(req, CODEX_HOOK_PATH, CODEX_HOOK_HEADER_VALUE);
 }
 
+/** Whether a request is an opt-in Droid hook event, before its body is read. */
+export function isDroidHookRequest(
+  req: Pick<IncomingMessage, "method" | "url" | "headers">,
+): boolean {
+  return isJsonHookRequest(req, DROID_HOOK_PATH, DROID_HOOK_HEADER_VALUE);
+}
+
 /** The open response, as the held requests see it. */
 function replyTo(res: ServerResponse): HookReply {
   let closed = false;
@@ -178,7 +191,8 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const isPermission = isHookRequest(req);
     const isCodex = !isPermission && isCodexHookRequest(req);
-    if (!isPermission && !isCodex) {
+    const isDroid = !isPermission && !isCodex && isDroidHookRequest(req);
+    if (!isPermission && !isCodex && !isDroid) {
       req.resume();
       sendNothing(res);
       return;
@@ -199,6 +213,11 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
     }
     if (isCodex) {
       options.onCodexEvent?.(body.text);
+      sendNothing(res);
+      return;
+    }
+    if (isDroid) {
+      options.onDroidEvent?.(body.text);
       sendNothing(res);
       return;
     }

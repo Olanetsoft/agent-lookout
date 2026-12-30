@@ -1036,19 +1036,19 @@ export const DEEPSEEK_HARNESS_CAPABILITIES: SourceCapabilities = {
 
 export const DROID_CAPABILITIES: SourceCapabilities = {
   "working-and-idle": {
-    level: "no",
+    level: "partly",
     reason:
-      "Nothing ties a Droid session to a process, and Droid writes no status, so a turn a crash cut off looks like one under way.",
+      "With the opt-in Droid plugin, from its hooks. Without it, a session shows as unknown while any droid runs.",
   },
   "needs-you": {
-    level: "no",
+    level: "partly",
     reason:
-      "Nothing Droid writes to a session's files says it waits for your approval or an answer.",
+      "With the opt-in Droid plugin, while Droid asks for approval or answers. Without it, waits show as unknown.",
   },
   finished: {
     level: "partly",
     reason:
-      "Every session at once, when ps shows no droid program, asked late enough after the last write to any, on macOS and Linux.",
+      "With the opt-in Droid plugin on SessionEnd, or every session once ps shows no droid program, on macOS and Linux.",
   },
   failed: {
     level: "no",
@@ -1062,8 +1062,9 @@ export const DROID_CAPABILITIES: SourceCapabilities = {
   },
   jump: { level: "no", reason: "A Droid session's file names no process or terminal." },
   "quiet-for": {
-    level: "no",
-    reason: "It is shown for a working session, and a Droid session never shows as working.",
+    level: "partly",
+    reason:
+      "With the opt-in Droid plugin, while a session shows as working, from its session file's modified time.",
   },
   tokens: {
     level: "no",

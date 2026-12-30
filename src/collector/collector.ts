@@ -20,6 +20,7 @@ import { createContinueAdapter } from "./adapters/continue/index.ts";
 import { createCopilotCliAdapter } from "./adapters/copilot-cli/index.ts";
 import { createCrushAdapter } from "./adapters/crush/index.ts";
 import { createDeepseekHarnessAdapter } from "./adapters/deepseek-harness/index.ts";
+import { createDroidHookStates } from "./adapters/droid/hookStates.ts";
 import { createDroidAdapter } from "./adapters/droid/index.ts";
 import { createFxAdapter } from "./adapters/fx/index.ts";
 import { createGeminiCliAdapter } from "./adapters/gemini-cli/index.ts";
@@ -529,6 +530,8 @@ export function createCollector(options: CollectorOptions): Collector {
   const lastMessageLimits = createTailLimits();
   // Active approval waits reported by the opt-in Codex hook over the local socket.
   const codexHookWaits = createCodexHookWaits({ now });
+  // Active session statuses reported by the opt-in Droid hook over the local socket.
+  const droidHookStates = createDroidHookStates({ now });
   const localAdapters = options.adapters ?? [
     createClaudeCodeAdapter({
       env: options.env,
@@ -654,7 +657,13 @@ export function createCollector(options: CollectorOptions): Collector {
     // Read from each session's event log and its subagents', with no last message.
     createDeepseekHarnessAdapter({ env: options.env, now, pollIntervalMs: intervalMs, platform }),
     // Read from each session's first line, as Pi is, with no last message.
-    createDroidAdapter({ env: options.env, now, pollIntervalMs: intervalMs, platform }),
+    createDroidAdapter({
+      env: options.env,
+      now,
+      pollIntervalMs: intervalMs,
+      platform,
+      hookStates: droidHookStates,
+    }),
     // Read from its list of open sessions and each one's event log, with no last message.
     createGrokBuildAdapter({
       env: options.env,
@@ -762,6 +771,7 @@ export function createCollector(options: CollectorOptions): Collector {
         rules: () => settings.permissionRules(),
         settingsFile: settingsSetup.file,
         onCodexEvent: (bodyText) => codexHookWaits.record(bodyText),
+        onDroidEvent: (bodyText) => droidHookStates.record(bodyText),
         ...options.answering,
       })
     : null;

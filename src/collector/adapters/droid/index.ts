@@ -7,7 +7,7 @@ import type {
   SourceHealth,
   SourceState,
 } from "../../../core/sessions/session.ts";
-import { WRITE_TIME_STEP_MS } from "../../../core/time.ts";
+import { plausibleTime, WRITE_TIME_STEP_MS } from "../../../core/time.ts";
 import { tildify } from "../../files/paths.ts";
 import { isMissing, nodeIo } from "../../files/readOnlyIo.ts";
 import { POLL_INTERVAL_MS } from "../../poller.ts";
@@ -17,6 +17,7 @@ import type { PiAdapterOptions } from "../pi/index.ts";
 import { createPiProcessReader, PI_TABLE_ARGS } from "../pi/processes.ts";
 import { createSessionFileFinder, type SessionFileRef } from "../pi/sessionFiles.ts";
 import { every } from "../words.ts";
+import type { DroidHookStates } from "./hookStates.ts";
 import {
   createDroidSessionReader,
   isDroidProjectFolder,
@@ -90,9 +91,9 @@ export const BASIS_CLOSED = "files-closed";
  */
 export const BASIS_WITHOUT_PROCESSES = "files-without-processes";
 
-/** Said whenever Droid is watched, because it is what a person would otherwise expect to see. */
+/** Said whenever Droid is watched, because live statuses need the opt-in Droid plugin. */
 export const STATUS_NOTE =
-  "Nothing Agent Lookout reads says whether a Droid session is working or waiting for you, and nothing ties a session to a process, so a session shows as unknown while any droid program runs and as finished once none does, by a ps asked 2 seconds or more after the last write to any session shown, or at or after it when the clock was just set back. Factory's desktop app, Droid's background daemon and a droid computer ssh or port-forward tunnel run droid too, so while any of them runs every session shows as unknown.";
+  "Without the opt-in Droid plugin, nothing Agent Lookout reads says whether a Droid session is working or waiting for you, and nothing ties a session to a process, so a session shows as unknown while any droid program runs and as finished once none does, by a ps asked 2 seconds or more after the last write to any session shown, or at or after it when the clock was just set back. Factory's desktop app, Droid's background daemon and a droid computer ssh or port-forward tunnel run droid too, so without the plugin every session shows as unknown while any of them runs.";
 
 /** Said whenever Droid is watched, until the adapter has been checked on a computer running it. */
 export const UNCHECKED_NOTE =
@@ -125,19 +126,19 @@ export const NOT_A_SESSION_NOTE =
  */
 export const DROID_CAPABILITIES: SourceCapabilities = {
   "working-and-idle": {
-    level: "no",
+    level: "partly",
     reason:
-      "Nothing ties a Droid session to a process, and Droid writes no status, so a turn a crash cut off looks like one under way.",
+      "With the opt-in Droid plugin, from its hooks. Without it, a session shows as unknown while any droid runs.",
   },
   "needs-you": {
-    level: "no",
+    level: "partly",
     reason:
-      "Nothing Droid writes to a session's files says it waits for your approval or an answer.",
+      "With the opt-in Droid plugin, while Droid asks for approval or answers. Without it, waits show as unknown.",
   },
   finished: {
     level: "partly",
     reason:
-      "Every session at once, when ps shows no droid program, asked late enough after the last write to any, on macOS and Linux.",
+      "With the opt-in Droid plugin on SessionEnd, or every session once ps shows no droid program, on macOS and Linux.",
   },
   failed: {
     level: "no",
@@ -151,8 +152,9 @@ export const DROID_CAPABILITIES: SourceCapabilities = {
   },
   jump: { level: "no", reason: "A Droid session's file names no process or terminal." },
   "quiet-for": {
-    level: "no",
-    reason: "It is shown for a working session, and a Droid session never shows as working.",
+    level: "partly",
+    reason:
+      "With the opt-in Droid plugin, while a session shows as working, from its session file's modified time.",
   },
   tokens: {
     level: "no",
@@ -184,7 +186,10 @@ export function droidSessionsDirFor(env: NodeJS.ProcessEnv, homeDir: string): st
 }
 
 /** Everything the adapter touches outside itself. Tests replace these. */
-export type DroidAdapterOptions = PiAdapterOptions;
+export interface DroidAdapterOptions extends PiAdapterOptions {
+  /** Session statuses reported by the opt-in Droid hook over the local socket. */
+  hookStates?: DroidHookStates;
+}
 
 /** One session this poll lists. */
 interface Found {
@@ -240,6 +245,7 @@ export function createDroidAdapter(options: DroidAdapterOptions = {}): Adapter {
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const recheckMs = options.recheckMs ?? RECHECK_MS;
   const processCheckMs = options.processCheckMs ?? PROCESS_CHECK_MS;
+  const { hookStates } = options;
   const processes =
     options.processes ?? createPiProcessReader({ platform, programs: DROID_PROGRAMS });
 
@@ -419,9 +425,19 @@ export function createDroidAdapter(options: DroidAdapterOptions = {}): Adapter {
     // `ps` is asked only while there is a session to show.
     const asked = found.length > 0 ? await processesFor(found, checkedAt) : null;
     const closed = asked !== null && asked.ok && !asked.running && answerTells(found);
-    const sessions = found.map(({ file, writtenAt }) =>
-      droidSession({ file, open: !closed, writtenAt, now: checkedAt }),
-    );
+    const liveIds = new Set<string>();
+    const sessions = found.map(({ file, writtenAt }) => {
+      liveIds.add(file.id.toLowerCase());
+      let hookState = null;
+      if (closed) {
+        hookStates?.clear(file.id);
+      } else if (hookStates) {
+        const ownWriteAt = plausibleTime(Math.floor(writtenAt), checkedAt);
+        hookState = hookStates.stateFor(file.id, checkedAt, ownWriteAt);
+      }
+      return droidSession({ file, open: !closed, writtenAt, hookState, now: checkedAt });
+    });
+    hookStates?.prune(liveIds, checkedAt);
 
     let detail = `Sessions are read from the files Droid keeps in ${sessionsName}. ${alwaysNotes}`;
     let basis = unaskedBasis;
