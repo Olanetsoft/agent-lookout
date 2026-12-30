@@ -62,7 +62,7 @@ Claude Code, Codex (desktop app) and Antigravity have been checked against live 
 | Antigravity CLI  | Partly    | No     | Yes       | Yes    | No     | No     |
 | Antigravity      | Partly    | No     | Yes       | Yes    | No     | No     |
 | Mistral Vibe     | Partly    | No     | Yes       | Yes    | No     | No     |
-| Gemini CLI       | No        | No     | Yes       | Yes    | No     | No     |
+| Gemini CLI       | Partly    | No     | Yes       | Yes    | No     | No     |
 | OpenCode         | Partly    | No     | No        | Partly | No     | No     |
 | Qwen Code        | Partly    | Partly | Yes       | Yes    | No     | No     |
 | Hermes Agent     | Partly    | No     | No        | No     | No     | No     |

@@ -24,6 +24,7 @@ import { createDroidHookStates } from "./adapters/droid/hookStates.ts";
 import { createDroidAdapter } from "./adapters/droid/index.ts";
 import { createFxAdapter } from "./adapters/fx/index.ts";
 import { createGeminiCliAdapter } from "./adapters/gemini-cli/index.ts";
+import { createGeminiHookWaits } from "./adapters/gemini-cli/waits/hookWaits.ts";
 import { createGooseAdapter } from "./adapters/goose/index.ts";
 import { createGrokBuildAdapter } from "./adapters/grok-build/index.ts";
 import { createHermesAgentAdapter } from "./adapters/hermes-agent/index.ts";
@@ -532,6 +533,8 @@ export function createCollector(options: CollectorOptions): Collector {
   const codexHookWaits = createCodexHookWaits({ now });
   // Active session statuses reported by the opt-in Droid hook over the local socket.
   const droidHookStates = createDroidHookStates({ now });
+  // Active approval waits reported by the opt-in Gemini CLI hook over the local socket.
+  const geminiHookWaits = createGeminiHookWaits({ now });
   const localAdapters = options.adapters ?? [
     createClaudeCodeAdapter({
       env: options.env,
@@ -578,6 +581,7 @@ export function createCollector(options: CollectorOptions): Collector {
       pollIntervalMs: intervalMs,
       platform,
       lastMessageLimits,
+      hookWaits: geminiHookWaits,
     }),
     createOpencodeAdapter({
       env: options.env,
@@ -772,6 +776,7 @@ export function createCollector(options: CollectorOptions): Collector {
         settingsFile: settingsSetup.file,
         onCodexEvent: (bodyText) => codexHookWaits.record(bodyText),
         onDroidEvent: (bodyText) => droidHookStates.record(bodyText),
+        onGeminiEvent: (bodyText) => geminiHookWaits.record(bodyText),
         ...options.answering,
       })
     : null;

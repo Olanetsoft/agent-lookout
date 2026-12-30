@@ -100,6 +100,8 @@ export interface AnsweringOptions {
   onCodexEvent?: (bodyText: string) => void;
   /** Called with the raw JSON body of each opt-in Droid hook event sent over the local socket. */
   onDroidEvent?: (bodyText: string) => void;
+  /** Called with the raw JSON body of each opt-in Gemini CLI hook event sent over the local socket. */
+  onGeminiEvent?: (bodyText: string) => void;
 }
 
 /** How often a copy that found another answering looks whether that one has quit. */
@@ -161,6 +163,7 @@ export function createAnswering(options: AnsweringOptions): Answering {
     asks,
     onCodexEvent: options.onCodexEvent,
     onDroidEvent: options.onDroidEvent,
+    onGeminiEvent: options.onGeminiEvent,
     ownFolder: setup.ownFolder,
   });
   let problem: string | null = null;

@@ -119,6 +119,11 @@ export interface GeminiCliSessionInput {
   writtenAt?: number;
   /** When a subagent of the session last wrote to its own file, if one has (`subagentWrites.ts`). */
   subagentWrittenAt?: number;
+  /**
+   * When the opt-in Gemini CLI hook reported a tool approval wait that has not
+   * ended yet. Applied unless the session's file status is `"failed"`.
+   */
+  waitingSince?: number | null;
   now: number;
 }
 
@@ -160,7 +165,13 @@ export function geminiCliSession(input: GeminiCliSessionInput): Session | null {
   const fileWrite = writeTime(input.writtenAt, startedAt, now);
   const subagentWrite = writeTime(input.subagentWrittenAt, startedAt, now);
   const wroteAt = newestOf([lastActivity(state, now), subagentWrite]);
-  const { status, since } = statusAt(state.status, now, wroteAt);
+  const base = statusAt(state.status, now, wroteAt);
+  const waitingSince =
+    base.status !== "failed" && input.waitingSince != null
+      ? plausibleTime(input.waitingSince, now)
+      : null;
+  const status = waitingSince !== null ? "needs-you" : base.status;
+  const since = waitingSince !== null ? waitingSince : base.since;
 
   let statusSince = status === "unknown" ? null : plausibleTime(since, now);
   if (
@@ -186,6 +197,7 @@ export function geminiCliSession(input: GeminiCliSessionInput): Session | null {
     links: {},
     stale: isStale({ status, statusSince }, now),
   };
+  if (waitingSince !== null) session.waitingReason = "permission";
   const lastWriteAt = newestOf([fileWrite, subagentWrite]);
   if (lastWriteAt !== null) session.lastWriteAt = lastWriteAt;
   if (state.tokens) session.tokens = { ...state.tokens };

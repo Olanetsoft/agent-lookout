@@ -237,9 +237,9 @@ export const GEMINI_CLI_CAPABILITIES: SourceCapabilities = {
       "Before 0.69.0, a reply with text whose tool waits or runs shows as idle. Since then, one quiet for 30 minutes shows as unknown.",
   },
   "needs-you": {
-    level: "no",
+    level: "partly",
     reason:
-      "Gemini CLI keeps an approval wait in memory alone, so a session waiting for you shows as working, idle or unknown.",
+      "With the opt-in Gemini CLI hook, while a tool waits for approval until the batch ends. Not under ACP front ends.",
   },
   finished: {
     level: "no",
@@ -270,7 +270,7 @@ export const GEMINI_CLI_CAPABILITIES: SourceCapabilities = {
   answer: {
     level: "no",
     reason:
-      "Gemini CLI records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.",
+      "Gemini CLI prompts are answered in Gemini CLI itself; the opt-in hook only reports waits and never holds prompts.",
   },
 };
 

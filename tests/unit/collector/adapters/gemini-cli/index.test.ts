@@ -21,6 +21,7 @@ import {
   geminiCliSessionId,
   QUIET_MS,
 } from "@collector/adapters/gemini-cli/toSession";
+import { createGeminiHookWaits } from "@collector/adapters/gemini-cli/waits/hookWaits";
 import { createEventStore } from "@collector/eventStore";
 import type { FileInfo, ReadOnlyIo } from "@collector/files/readOnlyIo";
 import { createHistoryStore } from "@collector/historyStore";
@@ -2470,5 +2471,66 @@ describe("the folder Gemini CLI keeps under macOS Seatbelt", () => {
       idOf(homeSession),
       seatbeltIdOf(seatbeltSession),
     ]);
+  });
+
+  test("overlays opt-in hook tool approval waits and clears them on AfterTool or chat file write", async () => {
+    const clock = handClock(NOW);
+    const files = memoryFiles();
+    files.write(projectRootPath(), PROJECT);
+    const file = chatPath(chatName(NOW - 10 * MINUTE, ids.working));
+    files.write(file, workingSession(), { mtimeMs: NOW - 10_000 });
+    const hookWaits = createGeminiHookWaits({ now: clock.now });
+    const adapter = geminiCliAdapterFor(files, { now: clock.now, hookWaits });
+
+    // Without hook events, behaves as before.
+    expect((await adapter.poll()).sessions[0]?.status).toBe("working");
+
+    // ToolPermission notification -> needs-you (permission).
+    const waitAt = clock.now();
+    hookWaits.record(
+      JSON.stringify({
+        hook_event_name: "Notification",
+        notification_type: "ToolPermission",
+        session_id: ids.working,
+        transcript_path: file,
+      }),
+    );
+    const waiting = (await adapter.poll()).sessions[0];
+    expect(waiting?.status).toBe("needs-you");
+    expect(waiting?.waitingReason).toBe("permission");
+    expect(waiting?.statusSince).toBe(waitAt);
+
+    // AfterTool clears the wait back to working.
+    clock.advance(2_000);
+    hookWaits.record(
+      JSON.stringify({
+        hook_event_name: "AfterTool",
+        session_id: ids.working,
+        transcript_path: file,
+      }),
+    );
+    const resumed = (await adapter.poll()).sessions[0];
+    expect(resumed?.status).toBe("working");
+    expect(resumed).not.toHaveProperty("waitingReason");
+
+    // A second wait is cleared if the session's own chat file is written after waitAt.
+    clock.advance(2_000);
+    hookWaits.record(
+      JSON.stringify({
+        hook_event_name: "Notification",
+        notification_type: "ToolPermission",
+        session_id: ids.working,
+        transcript_path: file,
+      }),
+    );
+    expect((await adapter.poll()).sessions[0]?.status).toBe("needs-you");
+
+    clock.advance(2_000);
+    files.append(
+      file,
+      `${JSON.stringify({ $set: { lastUpdated: new Date(clock.now()).toISOString() } })}\n`,
+      { mtimeMs: clock.now() },
+    );
+    expect((await adapter.poll()).sessions[0]?.status).toBe("working");
   });
 });

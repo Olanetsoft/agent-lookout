@@ -9,6 +9,7 @@ import type {
   SourceHealth,
   SourceState,
 } from "../../../core/sessions/session.ts";
+import { plausibleTime } from "../../../core/time.ts";
 import { tildify } from "../../files/paths.ts";
 import { isMissing, nodeIo, type FileInfo, type ReadOnlyIo } from "../../files/readOnlyIo.ts";
 import { lastMessageStoppedBy } from "../../messages/lastMessageSettings.ts";
@@ -22,6 +23,7 @@ import { createGeminiCliLastMessages } from "./lastMessages.ts";
 import { createProjectLister, type Project, type ProjectLister } from "./projects.ts";
 import { createSubagentWrites, subagentFolder, type SubagentsUnread } from "./subagentWrites.ts";
 import { geminiCliSession, lastActivity, SOURCE_ID } from "./toSession.ts";
+import type { GeminiHookWaits } from "./waits/hookWaits.ts";
 
 /** The variable that names Gemini CLI's folder, the one that holds `tmp/`, for Agent Lookout alone. */
 export const GEMINI_CLI_HOME_ENV = "AGENT_LOOKOUT_GEMINI_CLI_HOME";
@@ -56,9 +58,9 @@ const LABEL = "Gemini CLI";
 /** What Sources says of a subagent's files. */
 export const SUBAGENT_FILES = "chats/<session id>/*.jsonl, looked up and never opened";
 
-/** Said whenever Gemini CLI is watched, because it is what a person would otherwise expect to see. */
+/** Said whenever Gemini CLI is watched, because approval waits need the opt-in hook. */
 export const NEEDS_YOU_NOTE =
-  "Gemini CLI keeps an approval wait in memory alone, so a session waiting for you shows as working, or as unknown once it has written nothing for 30 minutes. Before Gemini CLI 0.69.0, it shows as idle after a reply with text.";
+  "Without the opt-in Gemini CLI hook, an approval wait shows as working, or as unknown once quiet for 30 minutes (or idle after a reply with text before 0.69.0).";
 
 /** Said whenever Gemini CLI is watched: the files are all there is to read. */
 export const FILES_ONLY_NOTE =
@@ -121,9 +123,9 @@ export const GEMINI_CLI_CAPABILITIES: SourceCapabilities = {
       "Before 0.69.0, a reply with text whose tool waits or runs shows as idle. Since then, one quiet for 30 minutes shows as unknown.",
   },
   "needs-you": {
-    level: "no",
+    level: "partly",
     reason:
-      "Gemini CLI keeps an approval wait in memory alone, so a session waiting for you shows as working, idle or unknown.",
+      "With the opt-in Gemini CLI hook, while a tool waits for approval until the batch ends. Not under ACP front ends.",
   },
   finished: {
     level: "no",
@@ -154,7 +156,7 @@ export const GEMINI_CLI_CAPABILITIES: SourceCapabilities = {
   answer: {
     level: "no",
     reason:
-      "Gemini CLI records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.",
+      "Gemini CLI prompts are answered in Gemini CLI itself; the opt-in hook only reports waits and never holds prompts.",
   },
 };
 
@@ -239,6 +241,8 @@ export interface GeminiCliAdapterOptions {
    * readers. The collector passes one for them all. Left out, it has its own.
    */
   lastMessageLimits?: TailLimits;
+  /** Approval waits reported by the opt-in Gemini CLI hook over the local socket. */
+  hookWaits?: GeminiHookWaits;
 }
 
 /** The Gemini CLI adapter, which reads what its sessions last said when asked. */
@@ -318,6 +322,7 @@ export function createGeminiCliAdapter(options: GeminiCliAdapterOptions = {}): G
   const platform = options.platform ?? process.platform;
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const recheckMs = options.recheckMs ?? RECHECK_MS;
+  const { hookWaits } = options;
 
   const { dir: geminiDir, from: homeFrom } = geminiCliFolder(env, homeDir);
   const homeName = tildify(geminiDir, homeDir);
@@ -558,8 +563,20 @@ export function createGeminiCliAdapter(options: GeminiCliAdapterOptions = {}): G
     );
 
     const sessions: Session[] = [];
-    for (const { state, project, writtenAt, file, subagentDir } of chosen.values()) {
+    const liveChatFiles = new Set<string>();
+    const liveSessionIds = new Set<string>();
+    for (const { state, project, at, writtenAt, file, subagentDir } of chosen.values()) {
       const { slug, seatbelt, cwd } = project;
+      const sessionId = state.header?.sessionId;
+      let waitingSince: number | null = null;
+      if (sessionId !== undefined) {
+        liveChatFiles.add(file);
+        liveSessionIds.add(sessionId);
+        // Only the session's own chat file write clears its wait, never a subagent's write.
+        const fileWrite = plausibleTime(Math.floor(writtenAt), checkedAt);
+        const ownWriteAt = fileWrite !== null ? Math.max(at, fileWrite) : at;
+        waitingSince = hookWaits?.activeWait(file, sessionId, checkedAt, ownWriteAt) ?? null;
+      }
       const session = geminiCliSession({
         state,
         slug,
@@ -567,6 +584,7 @@ export function createGeminiCliAdapter(options: GeminiCliAdapterOptions = {}): G
         cwd,
         writtenAt,
         subagentWrittenAt: subagentLook.times.get(subagentDir),
+        waitingSince,
         now: checkedAt,
       });
       if (session) {
@@ -574,6 +592,7 @@ export function createGeminiCliAdapter(options: GeminiCliAdapterOptions = {}): G
         listedFiles.set(session.id, file);
       }
     }
+    hookWaits?.prune(liveChatFiles, liveSessionIds, checkedAt);
 
     let detail = `Sessions are read from the files Gemini CLI saves in ${home.tmpName}`;
     if (seatbeltFolder) detail += `, and in ${seatbeltFolder.tmpName} under macOS Seatbelt`;
