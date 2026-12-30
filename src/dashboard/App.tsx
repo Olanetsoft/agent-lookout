@@ -174,10 +174,11 @@ export default function App({ store: providedStore }: AppProps) {
 
   useShortcuts((shortcut) => {
     if (history !== null || shortcuts || details !== null) return false;
-    // Cmd+K in the open search closes it. "?" in it is the search's own to answer.
+    // Cmd+K in the open search closes it. "?" and view keys in it are the search's own to answer.
     if (shortcut === "search") setSearch((open) => !open);
     else if (search) return false;
-    else setShortcuts(true);
+    else if (shortcut === "shortcuts") setShortcuts(true);
+    else if (view !== shortcut) window.location.hash = `#${shortcut}`;
     return true;
   });
 

@@ -18,26 +18,39 @@ function press(key: string, held: Partial<KeyPress> = {}): KeyPress {
 const MAC = { mac: true, typing: false };
 const PC = { mac: false, typing: false };
 
-test('"/" opens the search and "?" the shortcuts, on a Mac and elsewhere', () => {
+test('"/" opens the search, "?" the shortcuts, and "1"-"3" switch views, on a Mac and elsewhere', () => {
   for (const where of [MAC, PC]) {
     expect(shortcutFor(press("/"), where)).toBe("search");
     // Most keyboards type "?" with Shift, and some type "/" with it.
     expect(shortcutFor(press("?", { shiftKey: true }), where)).toBe("shortcuts");
     expect(shortcutFor(press("/", { shiftKey: true }), where)).toBe("search");
+    expect(shortcutFor(press("1"), where)).toBe("overview");
+    expect(shortcutFor(press("2"), where)).toBe("sources");
+    expect(shortcutFor(press("3"), where)).toBe("settings");
   }
 });
 
-test('"/" and "?" are typed, not shortcuts, while focus is in a text field', () => {
+test('"/", "?" and "1"-"3" are typed, not shortcuts, while focus is in a text field', () => {
   for (const mac of [true, false]) {
     expect(shortcutFor(press("/"), { mac, typing: true })).toBeNull();
     expect(shortcutFor(press("?", { shiftKey: true }), { mac, typing: true })).toBeNull();
+    for (const key of ["1", "2", "3"]) {
+      expect(shortcutFor(press(key), { mac, typing: true })).toBeNull();
+    }
   }
 });
 
-test('"/" and "?" with Cmd, Ctrl or Alt held are someone else\'s', () => {
+test('"/", "?" and "1"-"3" with Cmd, Ctrl or Alt held (or Shift on digits) are someone else\'s', () => {
   for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
     expect(shortcutFor(press("/", held), MAC)).toBeNull();
     expect(shortcutFor(press("?", held), PC)).toBeNull();
+    for (const key of ["1", "2", "3"]) {
+      expect(shortcutFor(press(key, held), MAC)).toBeNull();
+      expect(shortcutFor(press(key, held), PC)).toBeNull();
+    }
+  }
+  for (const key of ["1", "2", "3"]) {
+    expect(shortcutFor(press(key, { shiftKey: true }), MAC)).toBeNull();
   }
 });
 
@@ -144,6 +157,9 @@ test("the sheet lists the search's keys and every key the page already had, each
       rows.find((row) => row.does === does)?.keys.map((key) => key.shown);
 
     expect(keysFor("Find a session")).toEqual(["/", mac ? "⌘K" : "Ctrl+K"]);
+    expect(keysFor("Go to Overview")).toEqual(["1"]);
+    expect(keysFor("Go to Sources")).toEqual(["2"]);
+    expect(keysFor("Go to Settings")).toEqual(["3"]);
     expect(keysFor("Show these shortcuts")).toEqual(["?"]);
     expect(keysFor("Close a dialog")).toEqual(["Esc"]);
     expect(keysFor("Move through the sessions")).toEqual(["↑", "↓"]);

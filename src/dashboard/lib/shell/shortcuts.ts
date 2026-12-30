@@ -2,8 +2,9 @@
  * The page's own keyboard shortcuts: which key press does what, and the list
  * the sheet of shortcuts shows.
  *
- * Three keys work on every view. "/" and Cmd+K, or Ctrl+K away from a Mac,
- * open the search, and "?" opens the sheet. "/" and "?" are characters a
+ * Six keys work on every view. "/" and Cmd+K, or Ctrl+K away from a Mac,
+ * open the search, "?" opens the sheet, and "1", "2" and "3" move between
+ * Overview, Sources and Settings. The single-key shortcuts are characters a
  * person types, so they are left alone while focus is in a text field. Cmd+K
  * types nothing, so it works there too.
  *
@@ -11,10 +12,11 @@
  * of them when the page leaves them alone: Firefox starts its quick find on
  * "/", and Firefox's Cmd+K or Ctrl+K, and Chrome's Ctrl+K on Windows and
  * Linux, search the web from the address bar. While this page has focus they
- * open the search here instead. Cmd+F or Ctrl+F still finds in the page.
+ * open the search here instead. Cmd+F or Ctrl+F still finds in the page, and
+ * Cmd+1..3 / Ctrl+1..3 / Alt+1..3 stay the browser's own tab keys.
  */
 
-export type Shortcut = "search" | "shortcuts";
+export type Shortcut = "search" | "shortcuts" | "overview" | "sources" | "settings";
 
 /** What a shortcut needs to know of a key press. A `KeyboardEvent` is one. */
 export interface KeyPress {
@@ -95,6 +97,11 @@ export function shortcutFor(
   // Shift is how most keyboards type "?", and some type "/", so it is not asked about.
   if (press.key === "/") return "search";
   if (press.key === "?") return "shortcuts";
+  if (!press.shiftKey) {
+    if (press.key === "1") return "overview";
+    if (press.key === "2") return "sources";
+    if (press.key === "3") return "settings";
+  }
   return null;
 }
 
@@ -143,6 +150,9 @@ export function shortcutGroups(mac: boolean): readonly ShortcutGroup[] {
       title: "On every view",
       rows: [
         { does: "Find a session", keys: [{ shown: "/" }, commandK(mac)] },
+        { does: "Go to Overview", keys: [{ shown: "1" }] },
+        { does: "Go to Sources", keys: [{ shown: "2" }] },
+        { does: "Go to Settings", keys: [{ shown: "3" }] },
         { does: "Show these shortcuts", keys: [{ shown: "?" }] },
         { does: "Close a dialog", keys: [{ shown: "Esc", said: "Escape" }] },
       ],

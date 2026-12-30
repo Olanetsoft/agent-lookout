@@ -3060,6 +3060,31 @@ describe("finding a session from the keyboard", () => {
     },
   );
 
+  test("1, 2 and 3 switch between Overview, Sources and Settings when no dialog is open", async () => {
+    platform("MacIntel");
+    await renderApp("overview");
+
+    await userEvent.keyboard("2");
+    await vi.waitFor(() => expect(main().dataset.view).toBe("sources"));
+    expect(location.hash).toBe("#sources");
+
+    await userEvent.keyboard("3");
+    await vi.waitFor(() => expect(main().dataset.view).toBe("settings"));
+    expect(location.hash).toBe("#settings");
+
+    await userEvent.keyboard("1");
+    await vi.waitFor(() => expect(main().dataset.view).toBe("overview"));
+    expect(location.hash).toBe("#overview");
+
+    // Ignored while a dialog is open.
+    await userEvent.keyboard("?");
+    await expect.element(sheet()).toBeVisible();
+    await userEvent.keyboard("2");
+    expect(main().dataset.view).toBe("overview");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sheet()).not.toBeInTheDocument();
+  });
+
   test('"/" and "?" pressed in a text field are typed into it, and Cmd+K there still opens the search', async () => {
     platform("MacIntel");
     await renderApp();
