@@ -76,8 +76,9 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
       title='Keyboard shortcuts'
       description={
         <>
-          <kbd className='font-mono text-fact'>/</kbd> and{" "}
-          <kbd className='font-mono text-fact'>?</kbd> work wherever you are not typing.
+          <kbd className='font-mono text-fact'>/</kbd>, <kbd className='font-mono text-fact'>?</kbd>{" "}
+          and <kbd className='font-mono text-fact'>1</kbd>–
+          <kbd className='font-mono text-fact'>3</kbd> work wherever you are not typing.
         </>
       }
       size='sm'

@@ -60,7 +60,7 @@ test("on a Mac the sheet lists every shortcut in groups, as rows of facts, with 
 
   await expect
     .element(sheet())
-    .toHaveAccessibleDescription("/ and ? work wherever you are not typing.");
+    .toHaveAccessibleDescription("/, ? and 1–3 work wherever you are not typing.");
   const headings = [...sheet().element().querySelectorAll("h3")].map((h) => h.textContent);
   expect(headings).toEqual([
     "On every view",
@@ -70,6 +70,9 @@ test("on a Mac the sheet lists every shortcut in groups, as rows of facts, with 
   ]);
   expect(seen()).toEqual([
     ["Find a session", "/ ⌘K"],
+    ["Go to Overview", "1"],
+    ["Go to Sources", "2"],
+    ["Go to Settings", "3"],
     ["Show these shortcuts", "?"],
     ["Close a dialog", "Esc"],
     ["Move through the sessions", "↑ ↓"],

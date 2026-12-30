@@ -1259,10 +1259,11 @@ Every view answers to a few keys. Press `?` to see them all.
 | Key                                             | What it does                                                                     |
 | ----------------------------------------------- | -------------------------------------------------------------------------------- |
 | `/`, or `Cmd+K` on a Mac and `Ctrl+K` elsewhere | Opens the search                                                                 |
+| `1`, `2`, `3`                                   | Switches to Overview, Sources, or Settings                                       |
 | `?`                                             | Lists every shortcut                                                             |
 | `Esc`                                           | Closes the search, the list of shortcuts, a history chart or a session's details |
 
-`/` and `?` work wherever you are not typing in a text field. `Cmd+K` and `Ctrl+K` work there too. While a history chart or a session's details are open, the keys are left to them.
+`/`, `?` and `1`–`3` work wherever you are not typing in a text field. `Cmd+K` and `Ctrl+K` work there too. While a history chart or a session's details are open, the keys are left to them.
 
 ### Finding a session
 
