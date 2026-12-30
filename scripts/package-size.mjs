@@ -125,10 +125,15 @@ import { gunzipSync } from "node:zlib";
  * Installed was raised from 6.80 MB to 7.00 MB once post-0.2.33 fixes and a
  * newer nodemailer release under `^10.3.1` took installed to 6.85 MB while
  * unpacked (4.95 MB) and the tarball (1.31 MB) stayed under their limits.
+ *
+ * Unpacked was raised from 5.00 MB to 5.10 MB once the opt-in Codex, Droid and
+ * Gemini CLI hook handlers and their docs took unpacked to 5.004 MB (5,003,650
+ * bytes) while the tarball (1.32 MB) and installed (6.91 MB) stayed under
+ * their limits.
  */
 const LIMITS = {
   tarball: 1_350_000,
-  unpacked: 5_000_000,
+  unpacked: 5_100_000,
   installed: 7_000_000,
 };
 

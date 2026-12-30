@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import {
@@ -8,7 +10,9 @@ import { CLOCK_SLACK_MS } from "@core/time";
 
 const START = Date.UTC(2026, 10, 20, 12, 0, 0);
 const SESSION = "gem-session-1";
-const CHAT_FILE = "/Users/example/.gemini/tmp/demo/chats/session-2026-11-20T12-00-gemsessi.jsonl";
+const CHAT_FILE = path.resolve(
+  "/Users/example/.gemini/tmp/demo/chats/session-2026-11-20T12-00-gemsessi.jsonl",
+);
 
 function clock(initial = START) {
   let current = initial;
@@ -88,8 +92,9 @@ describe("createGeminiHookWaits", () => {
   test("matches by transcript_path first so two projects sharing one session_id do not collide", () => {
     const time = clock();
     const waits = createGeminiHookWaits({ now: time.now });
-    const otherFile =
-      "/Users/example/.gemini/tmp/other/chats/session-2026-11-20T12-00-gemsessi.jsonl";
+    const otherFile = path.resolve(
+      "/Users/example/.gemini/tmp/other/chats/session-2026-11-20T12-00-gemsessi.jsonl",
+    );
 
     waits.record(
       JSON.stringify({
