@@ -5,6 +5,10 @@ import path from "node:path";
 
 import { CODEX_HOOK_HEADER_VALUE, CODEX_HOOK_PATH } from "../adapters/codex/waits/hookWaits.ts";
 import { DROID_HOOK_HEADER_VALUE, DROID_HOOK_PATH } from "../adapters/droid/hookStates.ts";
+import {
+  GEMINI_HOOK_HEADER_VALUE,
+  GEMINI_HOOK_PATH,
+} from "../adapters/gemini-cli/waits/hookWaits.ts";
 import { readRequestBody } from "../handler.ts";
 import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
 
@@ -21,7 +25,7 @@ import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
  * leaves it be, and tries again later (`answering.ts`), and a socket nobody
  * answers on is a leftover, replaced.
  *
- * It takes three kinds of request:
+ * It takes four kinds of request:
  * - `POST /hooks/permission-request`, with `X-Agent-Lookout-Hook: permission-request`,
  *   a JSON body of at most 1 MiB, which is the input Claude Code gives the hook.
  *   Held until answered or let go (`heldAsks.ts`).
@@ -31,6 +35,9 @@ import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
  * - `POST /hooks/droid-event`, with `X-Agent-Lookout-Hook: droid-event`, a JSON
  *   body from the opt-in Droid hook. Handed to `onDroidEvent` and answered at
  *   once with an empty 200, so Droid is never delayed or altered.
+ * - `POST /hooks/gemini-event`, with `X-Agent-Lookout-Hook: gemini-event`, a JSON
+ *   body from the opt-in Gemini CLI hook. Handed to `onGeminiEvent` and answered
+ *   at once with an empty 200, so Gemini CLI is never delayed or altered.
  *
  * Anything else, and any request that cannot be read, is answered at once with
  * an empty 200, which a hook prints nothing for, so the session's own prompt
@@ -63,6 +70,8 @@ export interface HookSocketOptions {
   onCodexEvent?: (bodyText: string) => void;
   /** Called with the raw JSON body of each opt-in Droid hook event. */
   onDroidEvent?: (bodyText: string) => void;
+  /** Called with the raw JSON body of each opt-in Gemini CLI hook event. */
+  onGeminiEvent?: (bodyText: string) => void;
   maxBodyBytes?: number;
   bodyTimeoutMs?: number;
   /** The user the socket's folder must belong to. Defaults to this process's. */
@@ -151,6 +160,13 @@ export function isDroidHookRequest(
   return isJsonHookRequest(req, DROID_HOOK_PATH, DROID_HOOK_HEADER_VALUE);
 }
 
+/** Whether a request is an opt-in Gemini CLI hook event, before its body is read. */
+export function isGeminiHookRequest(
+  req: Pick<IncomingMessage, "method" | "url" | "headers">,
+): boolean {
+  return isJsonHookRequest(req, GEMINI_HOOK_PATH, GEMINI_HOOK_HEADER_VALUE);
+}
+
 /** The open response, as the held requests see it. */
 function replyTo(res: ServerResponse): HookReply {
   let closed = false;
@@ -192,7 +208,8 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
     const isPermission = isHookRequest(req);
     const isCodex = !isPermission && isCodexHookRequest(req);
     const isDroid = !isPermission && !isCodex && isDroidHookRequest(req);
-    if (!isPermission && !isCodex && !isDroid) {
+    const isGemini = !isPermission && !isCodex && !isDroid && isGeminiHookRequest(req);
+    if (!isPermission && !isCodex && !isDroid && !isGemini) {
       req.resume();
       sendNothing(res);
       return;
@@ -218,6 +235,11 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
     }
     if (isDroid) {
       options.onDroidEvent?.(body.text);
+      sendNothing(res);
+      return;
+    }
+    if (isGemini) {
+      options.onGeminiEvent?.(body.text);
       sendNothing(res);
       return;
     }

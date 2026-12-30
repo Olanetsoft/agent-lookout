@@ -12,6 +12,10 @@ import {
 } from "@collector/adapters/codex/waits/hookWaits";
 import { DROID_HOOK_HEADER_VALUE, DROID_HOOK_PATH } from "@collector/adapters/droid/hookStates";
 import {
+  GEMINI_HOOK_HEADER_VALUE,
+  GEMINI_HOOK_PATH,
+} from "@collector/adapters/gemini-cli/waits/hookWaits";
+import {
   ANOTHER_COPY,
   createHookSocket,
   HOOK_PATH,
@@ -322,5 +326,32 @@ test("an opt-in Droid hook event is forwarded and answered immediately with an e
   });
   expect(response).toEqual({ status: 200, body: "" });
   expect(onDroidEvent).toHaveBeenCalledWith(payload);
+  expect(stand.asks.receive).not.toHaveBeenCalled();
+});
+
+test("an opt-in Gemini CLI hook event is forwarded and answered immediately with an empty 200", async () => {
+  const dir = path.join(await tempDir(), "al");
+  const socketPath = path.join(dir, "answer.sock");
+  const stand = standInAsks();
+  const onGeminiEvent = vi.fn();
+  const socket = createHookSocket({ socketPath, asks: stand.asks, onGeminiEvent });
+  expect(await socket.start()).toEqual({ ok: true });
+  onTestFinished(() => socket.close());
+
+  const payload = JSON.stringify({
+    hook_event_name: "Notification",
+    notification_type: "ToolPermission",
+    session_id: UUID,
+  });
+  const response = await send(socketPath, {
+    path: GEMINI_HOOK_PATH,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Agent-Lookout-Hook": GEMINI_HOOK_HEADER_VALUE,
+    },
+    body: payload,
+  });
+  expect(response).toEqual({ status: 200, body: "" });
+  expect(onGeminiEvent).toHaveBeenCalledWith(payload);
   expect(stand.asks.receive).not.toHaveBeenCalled();
 });

@@ -769,7 +769,7 @@ describe("each declaration agrees with what its adapter does", () => {
       expect(type).toBe("error");
       expect(content?.failedRequest).toBe(true);
     }
-    expect(GEMINI_CLI_CAPABILITIES["needs-you"].level).toBe("no");
+    expect(GEMINI_CLI_CAPABILITIES["needs-you"].level).toBe("partly");
     expect(GEMINI_CLI_CAPABILITIES.finished.level).toBe("no");
     expect(GEMINI_CLI_CAPABILITIES.failed.level).toBe("partly");
     expect(GEMINI_CLI_CAPABILITIES["working-and-idle"].level).toBe("partly");

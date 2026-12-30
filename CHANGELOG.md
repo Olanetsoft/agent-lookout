@@ -6,6 +6,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ### Added
 
+- Opt-in Gemini CLI hook (`plugins/gemini-agent-lookout/`) forwards `Notification` (`ToolPermission`), `AfterTool`, `AfterAgent`, `BeforeAgent` and `SessionEnd` (stripped to event name, notification type, session ID and transcript path) over Agent Lookout's local Unix socket so waiting Gemini CLI sessions show in Needs you. (#181)
 - Opt-in Droid plugin (`plugins/droid-agent-lookout/`) forwards only `hook_event_name`, `session_id` and `notification_type` over Agent Lookout's local Unix socket so Droid sessions show as working, idle, needing you, and finished without printing output or altering Droid. (#365)
 - Opt-in Codex hook (`plugins/codex-agent-lookout/`) reports `PermissionRequest`, `PostToolUse` and `Stop` over Agent Lookout's local Unix socket so waiting Codex sessions show in Needs you after a 2-second grace without delaying Codex's own prompt. (#142)
 - `agent-lookout status` now accepts `--agent <name>` and `--machine <name>` (or `local` for this computer) to filter counts, output, and exit codes.

@@ -29,6 +29,7 @@ function sessionOf(
     cwd?: string | null;
     writtenAt?: number;
     subagentWrittenAt?: number;
+    waitingSince?: number | null;
     now?: number;
   } = {},
 ) {
@@ -269,6 +270,21 @@ describe("geminiCliSession", () => {
     expect(session.tokens).toEqual(tokens);
     expect(session.tokens).not.toBe(state.tokens);
     expect(sessionOf(stateWith())).not.toHaveProperty("tokens");
+  });
+
+  test("marks a session as needing you when the opt-in hook reports a tool approval wait", () => {
+    const waitAt = NOW - 4_000;
+    const waiting = sessionOf(stateWith(), { waitingSince: waitAt });
+    expect(waiting.status).toBe("needs-you");
+    expect(waiting.waitingReason).toBe("permission");
+    expect(waiting.statusSince).toBe(waitAt);
+
+    // Failed sessions ignore a hook wait.
+    const failed = sessionOf(stateWith({ status: { status: "failed", since: NOW - 10_000 } }), {
+      waitingSince: waitAt,
+    });
+    expect(failed.status).toBe("failed");
+    expect(failed).not.toHaveProperty("waitingReason");
   });
 });
 
