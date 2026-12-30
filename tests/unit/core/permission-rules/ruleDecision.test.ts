@@ -831,7 +831,12 @@ describe("an allow rule never answers a command that could change the rules", ()
       ["npm ls:*", "npm ls --dev"],
       ["npm install:*", "npm install --ma=4"],
       ["npm rebuild:*", "npm rebuild --noded=/usr/local"],
+      ["npm install:*", "npm install --prefix ./client"],
+      ["npm install:*", "npm install --prefix=./client"],
       ["npm install:*", "npm install -C ./client"],
+      ["npm test:*", "npm test --prefix ./client"],
+      ["npm test:*", "npm test -C ./client"],
+      ["npm test:*", "npm test -C./client"],
       ["npm run build:*", "npm run build -- -c rollup.config.js"],
       ["npm test:*", "npm test -cd ./x.sh"],
     ] as const) {
@@ -942,6 +947,25 @@ describe("an allow rule never reaches Agent Lookout's own files through a folder
         option,
       ).toBeNull();
     }
+    const allowNpmTest = rule({ decision: "allow", tool: "Bash", command: "npm test:*" });
+    for (const option of [
+      "--prefix /Users/example",
+      "--prefix=/Users/example",
+      "--prefix ../..",
+      "--prefix=../..",
+      "-C /Users/example",
+      "-C/Users/example",
+      "-C ../..",
+      "-C../..",
+    ]) {
+      expect(
+        decideByRules([allowNpmTest], bash(`npm test ${option}`, { ownPaths, folder })),
+        option,
+      ).toBeNull();
+    }
+    expect(
+      decideByRules([allowNpmTest], bash("npm test --prefix ./client", { ownPaths, folder })),
+    ).toMatchObject({ decision: "allow" });
     expect(
       decideByRules([allowTar], bash("tar -xf a.tar -Cbuild", { ownPaths, folder })),
     ).toMatchObject({ decision: "allow" });
