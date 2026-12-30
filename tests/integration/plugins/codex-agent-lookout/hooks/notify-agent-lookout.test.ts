@@ -29,6 +29,8 @@ function runHook(
         resolve({ code, stdout, stderr });
       },
     );
+    // The script exits at once when the socket is missing, which can close stdin before write completes.
+    child.stdin?.on("error", () => {});
     child.stdin?.end(input);
   });
 }

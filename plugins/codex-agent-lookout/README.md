@@ -6,7 +6,7 @@ Codex does not write approval requests to its session files, so without this hoo
 
 Agent Lookout reads only `hook_event_name` and `session_id` from each event and discards all other fields (such as tool names, commands, arguments and paths). Because Codex also runs `PermissionRequest` for commands and patches already approved for the session, Agent Lookout waits 2 seconds with no end signal before showing Needs you; a session-approved command that runs longer than 2 seconds can still show briefly until it finishes or the rollout file moves on.
 
-When Agent Lookout is not running, or on Windows where no Unix socket is opened, the script exits 0 with no output.
+When Agent Lookout is not running, or on Windows, with `AGENT_LOOKOUT_ANSWER=off`, or with `AGENT_LOOKOUT_CLAUDE_HOME` set without `AGENT_LOOKOUT_ANSWER_SOCKET` (where Agent Lookout opens no local Unix socket), the script exits 0 with no output and no Codex approval waits are shown.
 
 ## Setup
 
