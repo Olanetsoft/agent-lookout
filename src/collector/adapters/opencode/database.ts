@@ -47,10 +47,13 @@ import {
  * Whether OpenCode runs is not read from these files, but from `ps`
  * (`processes.ts`).
  *
- * If a program closes the database between the `lstat` and the read, and
- * SQLite removes the `-wal` and `-shm` as it does then, a `sqlite3` built from
- * SQLite's own source, as on Linux, makes an empty `-wal` as it opens the
- * database, and that read does not work. SQLite has no setting that stops it.
+ * If a program closes the database between an `lstat` and that run of
+ * `sqlite3` opening it, and SQLite removes the `-wal` and `-shm` as it does
+ * then, a `sqlite3` built from SQLite's own source, as on Linux, makes an
+ * empty `-wal` as it opens the database, and that read does not work. SQLite
+ * has no setting that stops it. The three files are looked at with `lstat`
+ * again before the sessions query too, so a close between the probe and the
+ * query opens the query with `immutable=1` and leaves no file.
  *
  * The sessions are asked for again only when `opencode.db` or its `-wal`
  * changed since the last read, by identity, size or modified time, or when
@@ -266,28 +269,34 @@ export function createDatabaseReader(options: {
       return { state: last.state, rows: last.rows };
     }
 
-    const next = await ask(files);
-    last = { ...next, files, at };
-    return next;
+    const { result, files: latest } = await ask(files);
+    if (latest === null) {
+      if (result.state !== "not-on-windows") last = null;
+      return result;
+    }
+    last = { ...result, files: latest, at };
+    return result;
   }
 
-  /** Runs the probe, then the query of the sessions. */
-  async function ask(files: Files): Promise<DatabaseRead> {
+  /** Runs the probe, then looks at the files again before the query of the sessions. */
+  async function ask(files: Files): Promise<{ result: DatabaseRead; files: Files | null }> {
     const binary = await find();
-    if (binary === null) return { state: "no-sqlite", rows: NONE };
+    if (binary === null) return { result: { state: "no-sqlite", rows: NONE }, files };
     const mode = modeOf(files);
     const probe = await run(binary, sqliteArguments(file, mode, probeQuery));
     const found: Schema | null = probe.ok
       ? readSchema(probe.stdout, { v2: readsV2, extras })
       : null;
-    if (found === null) return { state: "failed", rows: NONE };
+    if (found === null) return { result: { state: "failed", rows: NONE }, files };
     const { layout } = found;
-    if (layout === "unsupported") return { state: "unsupported", rows: NONE };
+    if (layout === "unsupported") return { result: { state: "unsupported", rows: NONE }, files };
+    const again = await look();
+    if (!("files" in again)) return { result: { state: again.state, rows: NONE }, files: null };
     const query = layout === "v1" ? v1Query : sessionsQueryFor(layout);
-    const answer = await run(binary, sqliteArguments(file, mode, query));
+    const answer = await run(binary, sqliteArguments(file, modeOf(again.files), query));
     const rows = answer.ok ? readSessionRows(answer.stdout) : null;
-    if (rows === null) return { state: "failed", rows: NONE };
-    return { state: "read", rows };
+    if (rows === null) return { result: { state: "failed", rows: NONE }, files };
+    return { result: { state: "read", rows }, files: again.files };
   }
 
   return {

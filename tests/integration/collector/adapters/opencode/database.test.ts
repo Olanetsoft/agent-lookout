@@ -370,6 +370,36 @@ describe.skipIf(sqlite === null)("reading OpenCode's database with the real sqli
     expect(await snapshotOf(dir)).toEqual(before);
   });
 
+  test("a program closing the database between the probe and the sessions query leaves no -wal and that read works", async () => {
+    const now = Date.now();
+    const { dir, file } = await makeDatabase(idleSession(A, "1", now - 5 * MINUTE));
+    const writer = holdOpen(file, await tempDir());
+    await writer.write(idleSession(B, "2", now - 2 * MINUTE));
+    expect((await lstat(`${file}-wal`)).size).toBeGreaterThan(0);
+    let runs = 0;
+    const reader = createDatabaseReader({
+      file,
+      io: nodeIo,
+      platform: process.platform,
+      async run(binary, args) {
+        runs += 1;
+        const result = await runSqlite(binary, args);
+        if (runs === 1) {
+          // The writer closes the database after the probe finishes, before
+          // the reader looks at the files again for the sessions query.
+          await writer.close();
+          await rm(`${file}-wal`, { force: true });
+          await rm(`${file}-shm`, { force: true });
+        }
+        return result;
+      },
+    });
+    const read = await reader.read(now);
+    expect(read).toMatchObject({ state: "read" });
+    expect(read.rows.map((row) => row.id)).toEqual([B, A]);
+    expect(await readdir(dir)).toEqual(["opencode.db"]);
+  });
+
   test("a tool part is counted only when OpenCode would wait on it", async () => {
     const now = Date.now();
     const C = sessionId("c3");

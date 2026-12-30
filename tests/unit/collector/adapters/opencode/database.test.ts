@@ -173,14 +173,63 @@ describe("which way the database is opened", () => {
     expect(sqlite.runs).toEqual([]);
   });
 
-  test("only the database, its -wal and its -shm are looked at, and none is opened", async () => {
+  test("only the database, its -wal and its -shm are looked at, before each run, and none is opened", async () => {
     const { files, reader } = openDatabase();
     await reader.read(NOW);
     expect(files.calls).toEqual([
       { method: "lstat", path: DATABASE },
       { method: "lstat", path: WAL },
       { method: "lstat", path: SHM },
+      { method: "lstat", path: DATABASE },
+      { method: "lstat", path: WAL },
+      { method: "lstat", path: SHM },
     ]);
+  });
+
+  test("the files are looked at again between the probe and the sessions query", async () => {
+    const { files, sqlite } = openDatabase();
+    let probeDone = false;
+    const reader = createDatabaseReader({
+      file: DATABASE,
+      io: files.io,
+      platform: "darwin",
+      find: sqlite.find,
+      async run(binary, args) {
+        const result = await sqlite.run(binary, args);
+        if (!probeDone) {
+          probeDone = true;
+          files.remove(WAL);
+          files.remove(SHM);
+        }
+        return result;
+      },
+    });
+    const read = await reader.read(NOW);
+    expect(read.state).toBe("read");
+    expect(sqlite.runs).toHaveLength(2);
+    expect(sqlite.runs[0]?.args.at(-2)).toMatch(/\?mode=ro&readonly_shm=1$/);
+    expect(sqlite.runs[1]?.args.at(-2)).toMatch(/\?mode=ro&immutable=1$/);
+  });
+
+  test("if the -shm disappears between the probe and the sessions query while the -wal holds something, the query is not run", async () => {
+    const { files, sqlite } = openDatabase();
+    let probeDone = false;
+    const reader = createDatabaseReader({
+      file: DATABASE,
+      io: files.io,
+      platform: "darwin",
+      find: sqlite.find,
+      async run(binary, args) {
+        const result = await sqlite.run(binary, args);
+        if (!probeDone) {
+          probeDone = true;
+          files.remove(SHM);
+        }
+        return result;
+      },
+    });
+    expect(await reader.read(NOW)).toEqual({ state: "not-safe", rows: [] });
+    expect(sqlite.runs).toHaveLength(1);
   });
 });
 

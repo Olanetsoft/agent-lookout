@@ -201,10 +201,13 @@ export function createDatabaseReader(options: {
     }
   }
 
-  /** Runs the question of the sessions, then the probe if that failed, to tell why. */
-  async function ask(files: Files, time: ReadTime): Promise<DatabaseRead> {
+  /** Runs the question of the sessions, then looks at the files again before the probe if that failed. */
+  async function ask(
+    files: Files,
+    time: ReadTime,
+  ): Promise<{ result: DatabaseRead; files: Files | null }> {
     const binary = await find();
-    if (binary === null) return { state: "no-sqlite", rows: NONE };
+    if (binary === null) return { result: { state: "no-sqlite", rows: NONE }, files };
     // An empty -wal holds nothing, so the database is read as a file nothing changes.
     const mode: DatabaseMode = walHolds(files) ? "with-wal" : "whole";
     /** Whether the question had its whole 5 seconds, as the first run of a poll has. */
@@ -213,19 +216,32 @@ export function createDatabaseReader(options: {
       questionWhole = timeoutMs >= SQLITE_TIMEOUT_MS;
       return run(binary, sqliteArguments(file, mode, SESSIONS_QUERY), timeoutMs);
     });
-    if (isOutOfTime(answer)) return CUT_SHORT;
+    if (isOutOfTime(answer)) return { result: CUT_SHORT, files };
     if (answer.ok) {
       const rows = readSessionRows(answer.stdout);
-      return rows === null ? { state: "failed", rows: NONE } : { state: "read", rows };
+      const result: DatabaseRead =
+        rows === null ? { state: "failed", rows: NONE } : { state: "read", rows };
+      return { result, files };
     }
+    const again = await lookUp();
+    if ("state" in again) return { result: { state: again.state, rows: NONE }, files: null };
+    const probeMode: DatabaseMode = walHolds(again.files) ? "with-wal" : "whole";
     const probe = await runWithin(time, (timeoutMs) =>
-      run(binary, sqliteArguments(file, mode, PROBE_QUERY), timeoutMs),
+      run(binary, sqliteArguments(file, probeMode, PROBE_QUERY), timeoutMs),
     );
     // The two questions had as much of a poll as any read gets, so every poll
     // would cut this one short: it did not work, and waits 10 seconds.
-    if (isOutOfTime(probe)) return questionWhole ? { state: "failed", rows: NONE } : CUT_SHORT;
+    if (isOutOfTime(probe)) {
+      return {
+        result: questionWhole ? { state: "failed", rows: NONE } : CUT_SHORT,
+        files,
+      };
+    }
     const unsupported = probe.ok && readSchema(probe.stdout) === "unsupported";
-    return { state: unsupported ? "unsupported" : "failed", rows: NONE };
+    return {
+      result: { state: unsupported ? "unsupported" : "failed", rows: NONE },
+      files: unsupported ? again.files : files,
+    };
   }
 
   async function read(at: number, time: ReadTime): Promise<DatabaseRead> {
@@ -250,11 +266,15 @@ export function createDatabaseReader(options: {
       last = null;
       return { state: "read", rows: NONE };
     }
-    const next = await ask(files, time);
+    const { result, files: latest } = await ask(files, time);
     // Nothing was learned, so the last read stands, and the next read asks again.
-    if (next.state === "out-of-time") return next;
-    last = { ...next, files, at };
-    return next;
+    if (result.state === "out-of-time") return result;
+    if (latest === null) {
+      last = null;
+      return result;
+    }
+    last = { ...result, files: latest, at };
+    return result;
   }
 
   return {

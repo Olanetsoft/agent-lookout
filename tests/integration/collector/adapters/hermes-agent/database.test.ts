@@ -513,7 +513,7 @@ describe.skipIf(sqlite === null)("reading Hermes Agent's database with the real 
     expect(await snapshotOf(dir)).toEqual(switched);
   });
 
-  test("the same switch, with only a sqlite3 that fails the test, is seen once the sessions are read: what was read is dropped, nothing is written, and the next read reads none of it", async () => {
+  test("the same switch, with only a sqlite3 that fails the test, is seen before the sessions are read: what was read is dropped, nothing is written, and the next read reads none of it", async () => {
     const now = Date.now();
     const { dir, file } = await makeDatabase("rollback", sceneRows(now));
     const writer = holdOpen(file, await tempDir());
@@ -528,7 +528,7 @@ describe.skipIf(sqlite === null)("reading Hermes Agent's database with the real 
       return runSqlite(binary, args);
     });
     expect(await reader.read(now)).toEqual({ state: "switched", rows: [] });
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(1);
     expect(await snapshotOf(dir)).toEqual(switched);
 
     // The next read sees the -wal that holds a commit, and with no sqlite3 that passes, runs nothing.
@@ -538,7 +538,7 @@ describe.skipIf(sqlite === null)("reading Hermes Agent's database with the real 
       rows: [],
       vulnerable: { path: sqlite, version: [3, 51, 0] },
     });
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(1);
     expect(await snapshotOf(dir)).toEqual(switched);
   });
 

@@ -136,7 +136,7 @@ A database lies in a project's folder, so a repository can ship one, and it is r
 
 A shared read lock is the one lock ever taken, and it is the least that reads the `-wal` at all. Reading only the file with `immutable=1` would take none, but would miss a new session until SQLite moved it out of the `-wal`.
 
-If Crush closes the database between the `lstat` and the read, and SQLite removes the `-wal` and `-shm` as it does then, a `sqlite3` built from SQLite's own source, as on Linux, makes an empty `-wal` as it opens the database, and that read does not work. SQLite has no setting that stops it. The same goes for OpenCode's and Goose's databases.
+If Crush closes the database between an `lstat` look and that run of `sqlite3` opening it, and SQLite removes the `-wal` and `-shm` as it does then, a `sqlite3` built from SQLite's own source, as on Linux, makes an empty `-wal` as it opens the database, and that read does not work. SQLite has no setting that stops it. When a sessions query fails, the files are looked at with `lstat` again before the probe too. The same goes for OpenCode's and Goose's databases.
 
 ### The question
 

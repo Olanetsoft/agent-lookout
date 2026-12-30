@@ -166,20 +166,28 @@ export function createDatabaseReader(options: {
     }
   }
 
-  /** Runs the question of the sessions, then the probe if that failed, to tell why. */
-  async function ask(files: Files): Promise<DatabaseRead> {
+  /** Runs the question of the sessions, then looks at the files again before the probe if that failed. */
+  async function ask(files: Files): Promise<{ result: DatabaseRead; files: Files | null }> {
     const binary = await find();
-    if (binary === null) return { state: "no-sqlite", rows: NONE };
+    if (binary === null) return { result: { state: "no-sqlite", rows: NONE }, files };
     // An empty -wal holds nothing, so the database is read as a file nothing changes.
     const mode: DatabaseMode = walHolds(files) ? "with-wal" : "whole";
     const answer = await run(binary, sqliteArguments(file, mode, SESSIONS_QUERY));
     if (answer.ok) {
       const rows = readSessionRows(answer.stdout);
-      return rows === null ? { state: "failed", rows: NONE } : { state: "read", rows };
+      const result: DatabaseRead =
+        rows === null ? { state: "failed", rows: NONE } : { state: "read", rows };
+      return { result, files };
     }
-    const probe = await run(binary, sqliteArguments(file, mode, PROBE_QUERY));
+    const again = await lookUp();
+    if ("state" in again) return { result: { state: again.state, rows: NONE }, files: null };
+    const probeMode: DatabaseMode = walHolds(again.files) ? "with-wal" : "whole";
+    const probe = await run(binary, sqliteArguments(file, probeMode, PROBE_QUERY));
     const unsupported = probe.ok && readSchema(probe.stdout) === "unsupported";
-    return { state: unsupported ? "unsupported" : "failed", rows: NONE };
+    return {
+      result: { state: unsupported ? "unsupported" : "failed", rows: NONE },
+      files: unsupported ? again.files : files,
+    };
   }
 
   async function read(at: number): Promise<DatabaseRead> {
@@ -200,9 +208,13 @@ export function createDatabaseReader(options: {
     if (last !== null && unchanged && (settled || !due)) {
       return { state: last.state, rows: last.rows };
     }
-    const next = await ask(files);
-    last = { ...next, files, at };
-    return next;
+    const { result, files: latest } = await ask(files);
+    if (latest === null) {
+      last = null;
+      return result;
+    }
+    last = { ...result, files: latest, at };
+    return result;
   }
 
   return {

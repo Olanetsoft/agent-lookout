@@ -91,6 +91,34 @@ describe("how the database is opened", () => {
       expect(args.slice(-4, -2)).toEqual(["-cmd", TRUSTED_SCHEMA_OFF]);
     }
   });
+
+  test("the files are looked at again before the probe when the sessions query fails", async () => {
+    const files = gooseFiles();
+    files.write(WAL, "frames");
+    files.write(SHM, "index");
+    const sqlite = standInSqlite();
+    sqlite.fail("question");
+    let firstDone = false;
+    const reader = createDatabaseReader({
+      file: DATABASE,
+      io: files.io,
+      platform: "darwin",
+      find: sqlite.find,
+      async run(binary, args) {
+        const result = await sqlite.run(binary, args);
+        if (!firstDone) {
+          firstDone = true;
+          files.remove(WAL);
+          files.remove(SHM);
+        }
+        return result;
+      },
+    });
+    expect((await reader.read(NOW)).state).toBe("failed");
+    expect(sqlite.runs).toHaveLength(2);
+    expect(sqlite.runs[0]?.at(-2)).toMatch(/\?mode=ro&readonly_shm=1$/);
+    expect(sqlite.runs[1]?.at(-2)).toMatch(/\?mode=ro&immutable=1$/);
+  });
 });
 
 describe("what is not read", () => {
