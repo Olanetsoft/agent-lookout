@@ -59,10 +59,13 @@ import {
  *
  * An empty `state.db` is taken as none: SQLite would delete a `-wal` beside it.
  *
- * If a program closes the database between the `lstat` and the read, and
- * SQLite removes the `-wal` and `-shm` as it does then, a `sqlite3` built from
- * SQLite's own source, as on Linux, makes an empty `-wal` as it opens the
- * database, and that read does not work. SQLite has no setting that stops it.
+ * If a program closes the database between an `lstat` and that run of
+ * `sqlite3` opening it, and SQLite removes the `-wal` and `-shm` as it does
+ * then, a `sqlite3` built from SQLite's own source, as on Linux, makes an
+ * empty `-wal` as it opens the database, and that read does not work. SQLite
+ * has no setting that stops it. The three files are looked at with `lstat`
+ * again before the sessions query too, so a close between the probe and the
+ * query opens the query with `immutable=1` and leaves no file.
  *
  * The sessions are asked for again only when `state.db` or its `-wal` changed
  * since the last read, by identity, size or modified time, or when the `-wal`
@@ -234,22 +237,23 @@ export function createDatabaseReader(options: {
     return mode;
   }
 
-  async function read(at: number, time: ReadTime): Promise<DatabaseRead> {
-    if (platform === "win32") return { state: "not-on-windows", rows: NONE };
+  /** Looks at the database and the two files beside it with `lstat`. */
+  async function lookUp(): Promise<
+    { files: Files } | { state: "missing" | "not-safe" | "not-looked-at"; resetHeader: boolean }
+  > {
     let database: FileInfo;
     try {
       database = await io.lstat(file);
     } catch (error) {
-      last = null;
-      header = null;
-      return { state: isMissing(error) ? "missing" : "not-looked-at", rows: NONE };
+      return {
+        state: isMissing(error) ? "missing" : "not-looked-at",
+        resetHeader: true,
+      };
     }
     // SQLite deletes the -wal beside an empty database as it opens it, so an
     // empty one is not read.
     if (database.kind !== "file" || database.size === 0) {
-      last = null;
-      header = null;
-      return { state: "missing", rows: NONE };
+      return { state: "missing", resetHeader: true };
     }
     let files: Files;
     try {
@@ -259,16 +263,51 @@ export function createDatabaseReader(options: {
         shm: await beside(`${file}-shm`),
       };
     } catch {
-      last = null;
-      return { state: "not-looked-at", rows: NONE };
+      return { state: "not-looked-at", resetHeader: false };
     }
     if (
       (files.wal !== null && files.wal.kind !== "file") ||
       (files.shm !== null && files.shm.kind !== "file")
     ) {
-      last = null;
-      return { state: "not-safe", rows: NONE };
+      return { state: "not-safe", resetHeader: false };
     }
+    return { files };
+  }
+
+  /** Chooses how to open the database from its header and the files beside it. */
+  async function wayFor(
+    files: Files,
+  ): Promise<{ way: DatabaseMode } | { state: "failed" | "not-safe" }> {
+    let mode: HeaderMode | null;
+    try {
+      mode = await modeOf(files.database);
+    } catch {
+      mode = null;
+    }
+    if (mode === null || mode === "unknown") return { state: "failed" };
+    if (mode === "rollback") {
+      // SQLite opens a database in WAL mode whenever a -wal is beside it,
+      // whatever its header says, so such a database is not read.
+      if (files.wal !== null) return { state: "failed" };
+      return { way: "rollback" };
+    }
+    if (!walHolds(files)) return { way: "whole" };
+    if (files.shm === null) {
+      // Reading it would make a -shm.
+      return { state: "not-safe" };
+    }
+    return { way: "with-wal" };
+  }
+
+  async function read(at: number, time: ReadTime): Promise<DatabaseRead> {
+    if (platform === "win32") return { state: "not-on-windows", rows: NONE };
+    const looked = await lookUp();
+    if ("state" in looked) {
+      last = null;
+      if (looked.resetHeader) header = null;
+      return { state: looked.state, rows: NONE };
+    }
+    const { files } = looked;
 
     const unchanged =
       last !== null && same(last.files.database, files.database) && same(last.files.wal, files.wal);
@@ -282,60 +321,56 @@ export function createDatabaseReader(options: {
       return vulnerable === undefined ? { state, rows } : { state, rows, vulnerable };
     }
 
-    const next = await ask(files, time);
+    const { result, files: latest } = await ask(files, time);
     // Nothing was learned, so the last read stands, and the next read asks again.
-    if (standsOver(next.state)) return next;
-    last = { ...next, files, at };
-    return next;
+    if (standsOver(result.state)) return result;
+    if (latest === null) {
+      last = null;
+      return result;
+    }
+    last = { ...result, files: latest, at };
+    return result;
   }
 
-  /** Chooses how to open the database, then runs the probe, then the query of the sessions, the same way. */
-  async function ask(files: Files, time: ReadTime): Promise<DatabaseRead> {
-    let mode: HeaderMode | null;
-    try {
-      mode = await modeOf(files.database);
-    } catch {
-      mode = null;
-    }
-    if (mode === null || mode === "unknown") return { state: "failed", rows: NONE };
-    let way: DatabaseMode;
-    if (mode === "rollback") {
-      // SQLite opens a database in WAL mode whenever a -wal is beside it,
-      // whatever its header says, so such a database is not read.
-      if (files.wal !== null) return { state: "failed", rows: NONE };
-      way = "rollback";
-    } else if (!walHolds(files)) {
-      way = "whole";
-    } else if (files.shm === null) {
-      // Reading it would make a -shm.
-      return { state: "not-safe", rows: NONE };
-    } else {
-      way = "with-wal";
-    }
+  /** Chooses how to open the database, then runs the probe, then looks at the files again before the query of the sessions. */
+  async function ask(
+    files: Files,
+    time: ReadTime,
+  ): Promise<{ result: DatabaseRead; files: Files | null }> {
+    const decided = await wayFor(files);
+    if ("state" in decided) return { result: { state: decided.state, rows: NONE }, files };
+    const { way } = decided;
 
     // Every read is made with a sqlite3 that passes the WAL-reset test when one
     // is found, so a database Hermes Agent switches to WAL mode between the
     // look at its header and the open is still read safely. Only a live -wal
     // must have one: anything else falls back to the first found.
     const picked = await finder.pick("wal-safe", time);
-    if (picked.kind === "out-of-time") return CUT_SHORT;
-    if (picked.kind === "none") return { state: "no-sqlite", rows: NONE };
+    if (picked.kind === "out-of-time") return { result: CUT_SHORT, files };
+    if (picked.kind === "none") return { result: { state: "no-sqlite", rows: NONE }, files };
     if (picked.kind === "vulnerable" && way === "with-wal") {
       return {
-        state: "vulnerable-sqlite",
-        rows: NONE,
-        vulnerable: { path: picked.path, version: picked.version },
+        result: {
+          state: "vulnerable-sqlite",
+          rows: NONE,
+          vulnerable: { path: picked.path, version: picked.version },
+        },
+        files,
       };
     }
     const binary = picked.path;
-    const read = await askWith(binary, way, time);
+    const outcome = await askWith(binary, way, picked.kind === "vulnerable", files, time);
     // With one that fails the test, a database that went to WAL mode, or whose
     // -wal took a commit, while it was read is one that sqlite3 should not have
     // read: what it read is dropped, and the next poll reads it again.
-    if (picked.kind === "vulnerable" && !standsOver(read.state) && (await walCame(way))) {
-      return SWITCHED;
+    if (
+      picked.kind === "vulnerable" &&
+      !standsOver(outcome.result.state) &&
+      (await walCame(outcome.way))
+    ) {
+      return { result: SWITCHED, files: null };
     }
-    return read;
+    return { result: outcome.result, files: outcome.files };
   }
 
   /**
@@ -356,27 +391,56 @@ export function createDatabaseReader(options: {
     }
   }
 
-  /** Runs the probe, then the query of the sessions, with one sqlite3 and one way of opening the database. */
-  async function askWith(binary: string, way: DatabaseMode, time: ReadTime): Promise<DatabaseRead> {
+  /** Runs the probe, then looks at the files again before the query of the sessions. */
+  async function askWith(
+    binary: string,
+    way: DatabaseMode,
+    vulnerable: boolean,
+    files: Files,
+    time: ReadTime,
+  ): Promise<{ result: DatabaseRead; way: DatabaseMode; files: Files | null }> {
     /** Whether the probe had its whole 5 seconds, as the first run of a poll has. */
     let probeWhole = false;
     const probe = await runWithin(time, (timeoutMs) => {
       probeWhole = timeoutMs >= SQLITE_TIMEOUT_MS;
       return run(binary, sqliteArguments(file, way, PROBE_QUERY), timeoutMs);
     });
-    if (isOutOfTime(probe)) return CUT_SHORT;
+    if (isOutOfTime(probe)) return { result: CUT_SHORT, way, files };
     const schema = probe.ok ? readSchema(probe.stdout) : null;
-    if (schema === null) return { state: "failed", rows: NONE };
-    if (schema === "unsupported") return { state: "unsupported", rows: NONE };
+    if (schema === null) return { result: { state: "failed", rows: NONE }, way, files };
+    if (schema === "unsupported") {
+      return { result: { state: "unsupported", rows: NONE }, way, files };
+    }
+    const again = await lookUp();
+    if ("state" in again) {
+      if (again.resetHeader) header = null;
+      return { result: { state: again.state, rows: NONE }, way, files: null };
+    }
+    const nextDecided = await wayFor(again.files);
+    if ("state" in nextDecided) {
+      return { result: { state: nextDecided.state, rows: NONE }, way, files: again.files };
+    }
+    const nextWay = nextDecided.way;
+    if (vulnerable && (nextWay === "with-wal" || (way === "rollback" && nextWay !== "rollback"))) {
+      return { result: SWITCHED, way: nextWay, files: null };
+    }
     const answer = await runWithin(time, (timeoutMs) =>
-      run(binary, sqliteArguments(file, way, SESSIONS_QUERY), timeoutMs),
+      run(binary, sqliteArguments(file, nextWay, SESSIONS_QUERY), timeoutMs),
     );
     // The two questions had as much of a poll as any read gets, so every poll
     // would cut this one short: it did not work, and waits 10 seconds.
-    if (isOutOfTime(answer)) return probeWhole ? { state: "failed", rows: NONE } : CUT_SHORT;
+    if (isOutOfTime(answer)) {
+      return {
+        result: probeWhole ? { state: "failed", rows: NONE } : CUT_SHORT,
+        way: nextWay,
+        files,
+      };
+    }
     const rows = answer.ok ? readSessionRows(answer.stdout) : null;
-    if (rows === null) return { state: "failed", rows: NONE };
-    return { state: "read", rows };
+    if (rows === null) {
+      return { result: { state: "failed", rows: NONE }, way: nextWay, files };
+    }
+    return { result: { state: "read", rows }, way: nextWay, files: again.files };
   }
 
   return {

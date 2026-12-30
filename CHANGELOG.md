@@ -16,6 +16,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ### Fixed
 
+- OpenCode, Kilo Code, MiMo Code, Hermes Agent, Goose and Crush database readers now check the database and its `-wal` and `-shm` files with `lstat` again before running a second `sqlite3` query, so closing a database between the two queries opens the second read-only with `immutable=1` instead of leaving an empty `-wal`. (#148)
 - With one Claude Code session open in two processes and a permission rule answering both prompts, each process's answer is kept until that process's own registry file moves on, so the older process's wait is no longer shown in Needs you or counted in Waits and the Events log when the newer process moves on first. (#522)
 - An open dashboard shows both of two events added in the same millisecond, such as a permission rule's answers to two sessions at once. Before, when it asked for new events between them, the second showed only after a reload. (#531)
 - An allow rule leaves to you a `git send-email` command with `--sendmail-cmd`, `--to-cmd`, `--cc-cmd` or `--header-cmd`, whole or shortened as git takes them, such as `--sendm=./x.sh` or `+he=./x.sh`, or with `--smtp-server` given a program's path, such as `/usr/sbin/sendmail`, and a `git clone`, `git init` or `git init-db` command with `--template`, whose hooks the new repository runs. Before, the rule answered it, and Claude Code ran that program without asking you. (#536)

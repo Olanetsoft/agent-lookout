@@ -253,7 +253,7 @@ describe("which way the database is opened", () => {
     }
   });
 
-  test("of the files, the database, its -wal and its -shm are looked at, and the database's first 20 bytes alone are read", async () => {
+  test("of the files, the database, its -wal and its -shm are looked at before each run, and the database's first 20 bytes alone are read", async () => {
     const { files, reader } = databaseIn("live-wal");
     await reader.read(NOW);
     expect(files.calls).toEqual([
@@ -261,9 +261,38 @@ describe("which way the database is opened", () => {
       { method: "lstat", path: WAL },
       { method: "lstat", path: SHM },
       { method: "openRegular", path: DATABASE },
+      { method: "lstat", path: DATABASE },
+      { method: "lstat", path: WAL },
+      { method: "lstat", path: SHM },
     ]);
     expect(headerReads(files)).toEqual([[DATABASE, 0, 20]]);
     expect(files.openHandles()).toBe(0);
+  });
+
+  test("the files are looked at again between the probe and the sessions query", async () => {
+    const { files, sqlite } = databaseIn("live-wal");
+    let probeDone = false;
+    const reader = createDatabaseReader({
+      file: DATABASE,
+      io: files.io,
+      platform: "darwin",
+      finder: sqlite.finder(),
+      async run(binary, args, timeoutMs) {
+        const result = await sqlite.run(binary, args, timeoutMs);
+        if (!probeDone) {
+          probeDone = true;
+          files.remove(WAL);
+          files.remove(SHM);
+        }
+        return result;
+      },
+    });
+    const read = await reader.read(NOW);
+    expect(read.state).toBe("read");
+    expect(addresses(sqlite)).toEqual([
+      expect.stringMatching(/\?mode=ro&readonly_shm=1$/),
+      expect.stringMatching(/\?mode=ro&immutable=1$/),
+    ]);
   });
 
   test("an empty database is taken as none, since SQLite would delete the -wal beside it, and nothing is opened or run", async () => {
