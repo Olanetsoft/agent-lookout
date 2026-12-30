@@ -58,7 +58,7 @@ Claude Code, Codex (desktop app) and Antigravity have been checked against live 
 | Agent            | Needs you | Jump   | Quiet for | Tokens | Stop   | Answer |
 | ---------------- | --------- | ------ | --------- | ------ | ------ | ------ |
 | Claude Code      | Yes       | Partly | No        | Partly | Partly | Partly |
-| Codex            | No        | No     | Yes       | Yes    | No     | No     |
+| Codex            | Partly    | No     | Yes       | Yes    | No     | No     |
 | Antigravity CLI  | Partly    | No     | Yes       | Yes    | No     | No     |
 | Antigravity      | Partly    | No     | Yes       | Yes    | No     | No     |
 | Mistral Vibe     | Partly    | No     | Yes       | Yes    | No     | No     |

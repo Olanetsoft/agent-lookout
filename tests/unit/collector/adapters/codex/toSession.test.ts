@@ -243,6 +243,41 @@ describe("codexSession", () => {
     expect(none).not.toHaveProperty("tokens");
     expect(JSON.stringify(none)).not.toContain("tokens");
   });
+
+  test("marks a working session as needing you when the opt-in hook reports an approval wait", () => {
+    const waitAt = NOW - 3_000;
+    const waiting = codexSession({
+      threadId: ids.working,
+      state: state({ lastTurn: "task_started" }),
+      live: true,
+      waitingSince: waitAt,
+      now: NOW,
+    });
+    expect(waiting.status).toBe("needs-you");
+    expect(waiting.waitingReason).toBe("permission");
+    expect(waiting.statusSince).toBe(waitAt);
+
+    // Non-working sessions ignore a hook wait.
+    const idle = codexSession({
+      threadId: ids.working,
+      state: state({ lastTurn: "task_complete" }),
+      live: true,
+      waitingSince: waitAt,
+      now: NOW,
+    });
+    expect(idle.status).toBe("idle");
+    expect(idle).not.toHaveProperty("waitingReason");
+
+    const finished = codexSession({
+      threadId: ids.working,
+      state: state({ lastTurn: "task_started" }),
+      live: false,
+      waitingSince: waitAt,
+      now: NOW,
+    });
+    expect(finished.status).toBe("finished");
+    expect(finished).not.toHaveProperty("waitingReason");
+  });
 });
 
 describe("lastActivity", () => {

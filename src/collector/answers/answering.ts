@@ -96,6 +96,8 @@ export interface AnsweringOptions {
   rules?: () => readonly PermissionRule[];
   /** The settings file the rules are kept in, which no command a rule allows may name. */
   settingsFile?: string;
+  /** Called with the raw JSON body of each opt-in Codex hook event sent over the local socket. */
+  onCodexEvent?: (bodyText: string) => void;
 }
 
 /** How often a copy that found another answering looks whether that one has quit. */
@@ -155,6 +157,7 @@ export function createAnswering(options: AnsweringOptions): Answering {
   const socket: HookSocket = createHookSocket({
     socketPath: setup.socketPath,
     asks,
+    onCodexEvent: options.onCodexEvent,
     ownFolder: setup.ownFolder,
   });
   let problem: string | null = null;

@@ -1,7 +1,11 @@
 import os from "node:os";
 import path from "node:path";
 
-import { codexLiveness, isCodexSessionSource } from "../../../core/mapping/codexMapping.ts";
+import {
+  codexLiveness,
+  isCodexSessionSource,
+  mapCodexStatus,
+} from "../../../core/mapping/codexMapping.ts";
 import { FINISHED_RETENTION_MS, isWithinRetention } from "../../../core/sessions/retention.ts";
 import type {
   SourceCapabilities,
@@ -28,6 +32,7 @@ import { createRolloutReader, type RolloutState } from "./rolloutFile.ts";
 import { createRolloutFinder, type RolloutRef } from "./rollouts.ts";
 import { createSessionIndexReader, SESSION_INDEX_FILE } from "./sessionIndex.ts";
 import { codexSession, lastActivity, SOURCE_ID } from "./toSession.ts";
+import type { CodexHookWaits } from "./waits/hookWaits.ts";
 import { readWriterLocks, WRITER_LOCK_DIR } from "./writerLocks.ts";
 
 export { CODEX_SQLITE_HOME_ENV };
@@ -55,9 +60,9 @@ export const BASIS_WITHOUT_LOCKS = "files-without-locks";
 
 const LABEL = "Codex";
 
-/** Said whenever Codex is watched, because it is what a person would otherwise expect to see. */
+/** Said whenever Codex is watched, because approval waits need the opt-in hook. */
 export const NEEDS_YOU_NOTE =
-  "Codex's session files do not record when it is waiting for your approval, so a Codex session that is waiting for you shows as working.";
+  "Without the opt-in Codex hook, a session waiting for your approval shows as working.";
 
 /**
  * Said when a session made by a Codex older than 0.155 is listed beside ones
@@ -72,7 +77,9 @@ export const OLDER_CODEX_NOTE =
  * docs/adapters/codex.md for each.
  *
  * - Working and idle are the last turn line (`codexMapping.ts`).
- * - Needs you never: the approval events are never written to the files.
+ * - Needs you partly: Codex does not write approval events to its files; the
+ *   opt-in Codex hook reports `PermissionRequest` over the local socket, shown
+ *   after a 2s grace (`waits/hookWaits.ts`).
  * - Finished is a session no Codex program has open, which only a Codex of
  *   0.155 or later records, in its folder of locks.
  * - Failed never: Codex writes no error to the files, and a stopped turn
@@ -85,13 +92,14 @@ export const OLDER_CODEX_NOTE =
  * - Tokens are the counts of the newest reply, from the newest `token_count`
  *   line (`rolloutFile.ts`).
  * - No Stop: with no process named, there is nothing to confirm and stop.
- * - No Answer: Codex records no approval waits to answer.
+ * - No Answer: the opt-in hook never holds Codex's prompt.
  */
 export const CODEX_CAPABILITIES: SourceCapabilities = {
   "working-and-idle": { level: "yes" },
   "needs-you": {
-    level: "no",
-    reason: "Codex does not record approval waits, so a session waiting for you shows as working.",
+    level: "partly",
+    reason:
+      "With the opt-in Codex hook, after a 2s grace. Session-approved commands that run longer can still show briefly.",
   },
   finished: {
     level: "partly",
@@ -116,7 +124,7 @@ export const CODEX_CAPABILITIES: SourceCapabilities = {
   answer: {
     level: "no",
     reason:
-      "Codex records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.",
+      "Codex prompts are answered in Codex itself; the opt-in hook only reports waits and never holds Codex's prompt.",
   },
 };
 
@@ -149,6 +157,8 @@ export interface CodexAdapterOptions {
   runSqlite?: RunSqlite;
   /** Finds `sqlite3`. Tests replace this. */
   findSqlite?: () => Promise<string | null>;
+  /** Approval waits reported by the opt-in Codex hook over the local socket. */
+  hookWaits?: CodexHookWaits;
 }
 
 /** The Codex adapter, which reads what its sessions last said when asked. */
@@ -208,6 +218,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
   const platform = options.platform ?? process.platform;
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const recheckMs = options.recheckMs ?? RECHECK_MS;
+  const { hookWaits } = options;
 
   const ownOverride = env[CODEX_HOME_ENV]?.trim() || undefined;
   const codexOverride = env[CODEX_OWN_HOME_ENV]?.trim() || undefined;
@@ -471,6 +482,15 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
         cliVersion: state.meta?.cliVersion,
       });
       if (locks.supported && live === "unknown") olderCodex = true;
+      const fileStatus = mapCodexStatus({ lastTurn: state.lastTurn, live });
+      let waitingSince: number | null = null;
+      if (fileStatus === "working") {
+        // Only the session's own rollout write clears its wait, never a subagent's write.
+        const ownWriteAt = plausibleTime(Math.floor(writtenAt), checkedAt);
+        waitingSince = hookWaits?.activeWait(threadId, checkedAt, ownWriteAt) ?? null;
+      } else {
+        hookWaits?.clear(threadId);
+      }
       const session = codexSession({
         threadId,
         state,
@@ -478,11 +498,13 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): CodexAdap
         name: state.nameIsPrompt ? undefined : names.get(threadId),
         live,
         writtenAt: Math.max(writtenAt, subagentWrites.get(threadId) ?? -Infinity),
+        waitingSince,
         now: checkedAt,
       });
       files.set(session.id, file);
       return session;
     });
+    hookWaits?.prune(new Set(chosen.keys()), checkedAt);
 
     let detail = `Sessions are read from the files Codex saves in ${sessionsName}. ${NEEDS_YOU_NOTE}`;
     if (!locks.supported) {

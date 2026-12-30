@@ -7,6 +7,10 @@ import path from "node:path";
 import { expect, onTestFinished, test as anyTest, vi } from "vitest";
 
 import {
+  CODEX_HOOK_HEADER_VALUE,
+  CODEX_HOOK_PATH,
+} from "@collector/adapters/codex/waits/hookWaits";
+import {
   ANOTHER_COPY,
   createHookSocket,
   HOOK_PATH,
@@ -246,4 +250,49 @@ test("closing lets every held request go and removes the socket", async () => {
   expect(asks.dropAll).toHaveBeenCalled();
   expect(await answer).toEqual({ status: 200, body: "" });
   await expect(lstat(socketPath)).rejects.toThrow();
+});
+
+test("an opt-in Codex hook event is forwarded and answered immediately with an empty 200", async () => {
+  const dir = path.join(await tempDir(), "al");
+  const socketPath = path.join(dir, "answer.sock");
+  const stand = standInAsks();
+  const onCodexEvent = vi.fn();
+  const socket = createHookSocket({ socketPath, asks: stand.asks, onCodexEvent });
+  expect(await socket.start()).toEqual({ ok: true });
+  onTestFinished(() => socket.close());
+
+  const payload = JSON.stringify({ hook_event_name: "PermissionRequest", session_id: UUID });
+  const response = await send(socketPath, {
+    path: CODEX_HOOK_PATH,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Agent-Lookout-Hook": CODEX_HOOK_HEADER_VALUE,
+    },
+    body: payload,
+  });
+  expect(response).toEqual({ status: 200, body: "" });
+  expect(onCodexEvent).toHaveBeenCalledWith(payload);
+  expect(stand.asks.receive).not.toHaveBeenCalled();
+  expect(stand.asks.noteRequest).not.toHaveBeenCalled();
+
+  // Requests with an Origin header or wrong hook header are ignored.
+  onCodexEvent.mockClear();
+  await send(socketPath, {
+    path: CODEX_HOOK_PATH,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Agent-Lookout-Hook": CODEX_HOOK_HEADER_VALUE,
+      Origin: "http://127.0.0.1:4777",
+    },
+    body: payload,
+  });
+  await send(socketPath, {
+    path: CODEX_HOOK_PATH,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Agent-Lookout-Hook": "permission-request",
+    },
+    body: payload,
+  });
+  expect(onCodexEvent).not.toHaveBeenCalled();
 });

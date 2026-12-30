@@ -180,11 +180,11 @@ test("this computer's sources come in the collector's order", () => {
   ]);
 });
 
-test("Codex says, as its adapter does, that its sessions cannot be seen waiting", () => {
+test("Codex says, as its adapter does, that approval waits need the opt-in hook", () => {
   expect(tour.CODEX_NEEDS_YOU_NOTE).toBe(NEEDS_YOU_NOTE);
   const codex = tour.sourcesAt(0, 1, "0.2.6").find((source) => source.id === "codex");
   expect(codex?.detail).toContain(NEEDS_YOU_NOTE);
-  expect(codex?.capabilities?.["needs-you"].level).toBe("no");
+  expect(codex?.capabilities?.["needs-you"].level).toBe("partly");
 });
 
 test("Claude Code's card is the one its adapter shows on a Mac with tmux and sessions, once a session has been stopped", async () => {

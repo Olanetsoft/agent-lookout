@@ -737,9 +737,9 @@ describe("sources", () => {
       {
         capability: "needs-you",
         label: "Needs you",
-        level: "no",
+        level: "partly",
         reason:
-          "Codex does not record approval waits, so a session waiting for you shows as working.",
+          "With the opt-in Codex hook, after a 2s grace. Session-approved commands that run longer can still show briefly.",
       },
       {
         capability: "finished",
@@ -768,7 +768,7 @@ describe("sources", () => {
         label: "Answer",
         level: "no",
         reason:
-          "Codex records no approval waits, so there is nothing to answer from here, by hand or by a permission rule.",
+          "Codex prompts are answered in Codex itself; the opt-in hook only reports waits and never holds Codex's prompt.",
       },
     ]);
   });
