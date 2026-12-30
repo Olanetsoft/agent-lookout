@@ -172,10 +172,58 @@ describe("list_sessions", () => {
   test("a status lists only the sessions that have it", () => {
     const waiting = listSessions(snapshot(), NOW, "needs-you");
     expect(waiting.status).toBe("needs-you");
+    expect(waiting.agent).toBeNull();
+    expect(waiting.machine).toBeNull();
     expect(waiting.count).toBe(3);
     expect(waiting.sessions.every((session) => session.status === "needs-you")).toBe(true);
 
     expect(listSessions(snapshot(), NOW, "failed")).toMatchObject({ count: 0, sessions: [] });
+  });
+
+  test("agent and machine filters narrow the list case-insensitively and combine with status", () => {
+    const base = snapshot();
+    base.sessions = [
+      ...base.sessions,
+      makeSession({
+        id: "remote:devbox:codex:1",
+        source: "codex",
+        machine: "devbox",
+        name: "remote-refactor",
+        status: "working",
+      }),
+    ];
+
+    const byLabel = listSessions(base, NOW, { agent: "claude code" });
+    expect(byLabel.agent).toBe("claude code");
+    expect(byLabel.count).toBe(4);
+    expect(byLabel.sessions.every((session) => session.agent === "Claude Code")).toBe(true);
+
+    const bySourceId = listSessions(base, NOW, { agent: "status-files" });
+    expect(bySourceId.sessions.map((session) => session.name)).toEqual(["billing-webhooks"]);
+
+    const byCustomAgent = listSessions(base, NOW, { agent: "night shift" });
+    expect(byCustomAgent.sessions.map((session) => session.name)).toEqual(["billing-webhooks"]);
+
+    const remoteOnly = listSessions(base, NOW, { machine: "DEVBOX" });
+    expect(remoteOnly.machine).toBe("DEVBOX");
+    expect(remoteOnly.sessions.map((session) => session.name)).toEqual(["remote-refactor"]);
+
+    const localOnly = listSessions(base, NOW, { machine: "local", status: "working" });
+    expect(localOnly.sessions.map((session) => session.name)).toEqual(["billing-webhooks"]);
+
+    const combined = listSessions(base, NOW, {
+      status: "needs-you",
+      agent: "claude-code",
+      machine: "local",
+    });
+    expect(combined.count).toBe(3);
+
+    // Blank filter strings are ignored.
+    expect(listSessions(base, NOW, { agent: "   ", machine: "" })).toMatchObject({
+      agent: null,
+      machine: null,
+      count: 6,
+    });
   });
 
   test("a session whose permission prompt was just answered is working, at the head of the working ones, with no reason and no since", () => {

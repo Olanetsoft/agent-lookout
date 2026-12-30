@@ -82,7 +82,7 @@ const UNTRUSTED =
 export const TOOLS: Record<ToolName, { title: string; description: string }> = {
   list_sessions: {
     title: "List sessions",
-    description: `Lists the AI agent sessions Agent Lookout sees on this computer, from Claude Code, Codex, the Antigravity CLI, Antigravity, Mistral Vibe, Gemini CLI, OpenCode, Qwen Code, Hermes Agent, Cline, Goose, Pi, Kimi Code, Continue, Crush, Kilo Code, MiMo Code, Kimchi, Prime Agent, fx, Unreal Agent, Autohand Code, DeepSeek Harness, Droid, Grok Build, Oh My Pi, Muse Code, Copilot CLI, Kiro CLI and any agent that writes a status file, and on any other machine it reads over SSH: each one's id, name, agent, the other machine it runs on (null for this computer, whose folders are paths there, not here), status (needs-you, working, idle, finished, failed or unknown), the reason when it needs the person, its folder's name, git branch, app, when its status began and, for a working session whose agent writes its file as it works, how long it has written nothing. When Agent Lookout is set to show pull requests, it also gives the number of the branch's pull request on GitHub and whether its checks are failing, pending or passing. Sessions that need the person come first, longest wait first. Give a status to list only those. Read-only: it changes nothing. ${UNTRUSTED}`,
+    description: `Lists the AI agent sessions Agent Lookout sees on this computer, from Claude Code, Codex, the Antigravity CLI, Antigravity, Mistral Vibe, Gemini CLI, OpenCode, Qwen Code, Hermes Agent, Cline, Goose, Pi, Kimi Code, Continue, Crush, Kilo Code, MiMo Code, Kimchi, Prime Agent, fx, Unreal Agent, Autohand Code, DeepSeek Harness, Droid, Grok Build, Oh My Pi, Muse Code, Copilot CLI, Kiro CLI and any agent that writes a status file, and on any other machine it reads over SSH: each one's id, name, agent, the other machine it runs on (null for this computer, whose folders are paths there, not here), status (needs-you, working, idle, finished, failed or unknown), the reason when it needs the person, its folder's name, git branch, app, when its status began and, for a working session whose agent writes its file as it works, how long it has written nothing. When Agent Lookout is set to show pull requests, it also gives the number of the branch's pull request on GitHub and whether its checks are failing, pending or passing. Sessions that need the person come first, longest wait first. Give a status, agent or machine (use "local" for this computer) to filter the list. Read-only: it changes nothing. ${UNTRUSTED}`,
   },
   sessions_needing_you: {
     title: "Sessions needing you",
@@ -158,6 +158,15 @@ export interface ListedSession {
   stale: boolean;
 }
 
+/** Optional filters for `list_sessions`. */
+export interface ListSessionsFilter {
+  status?: SessionStatus | null;
+  /** Agent name (such as "Claude Code" or "Night Shift") or source ID (such as "claude-code"), matched case-insensitively. */
+  agent?: string | null;
+  /** Machine name (such as "devbox"), or "local" for this computer, matched case-insensitively. */
+  machine?: string | null;
+}
+
 export interface SessionList {
   /** When this was worked out, in ISO 8601. */
   readAt: string;
@@ -165,6 +174,10 @@ export interface SessionList {
   counted: boolean;
   /** The status asked for, or null for every session. */
   status: SessionStatus | null;
+  /** The agent filter asked for, or null for every agent. */
+  agent: string | null;
+  /** The machine filter asked for, or null for every machine. */
+  machine: string | null;
   count: number;
   sessions: ListedSession[];
   note: string;
@@ -309,24 +322,55 @@ function listed(
   };
 }
 
+function cleanFilter(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = clean(value);
+  return trimmed === null ? null : trimmed;
+}
+
 /**
- * Every session, or those with one status, in the order the dashboard lists
- * them: one whose wait was answered heads the working ones, after every
- * session that needs the person.
+ * Every session, or those matching the given status, agent and/or machine, in
+ * the order the dashboard lists them: one whose wait was answered heads the
+ * working ones, after every session that needs the person.
  */
 export function listSessions(
   snapshot: ToolSnapshot,
   now: number,
-  status: SessionStatus | null = null,
+  filter: SessionStatus | ListSessionsFilter | null = null,
 ): SessionList {
+  const status: SessionStatus | null =
+    typeof filter === "string" ? filter : (filter?.status ?? null);
+  const agent = typeof filter === "string" ? null : cleanFilter(filter?.agent);
+  const machine = typeof filter === "string" ? null : cleanFilter(filter?.machine);
+  const agentLower = agent?.toLowerCase() ?? null;
+  const machineLower = machine?.toLowerCase() ?? null;
+
   const sessions = sortSessions(snapshot.sessions)
     .sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)))
-    .map((session) => listed(session, snapshot.sources, now))
-    .filter((session) => status === null || session.status === status);
+    .map((session) => ({ raw: session, item: listed(session, snapshot.sources, now) }))
+    .filter(({ raw, item }) => {
+      if (status !== null && item.status !== status) return false;
+      if (agentLower !== null) {
+        const sourceId = typeof raw.source === "string" ? raw.source.toLowerCase() : "";
+        if (item.agent.toLowerCase() !== agentLower && sourceId !== agentLower) return false;
+      }
+      if (machineLower !== null) {
+        if (machineLower === "local") {
+          if (item.machine !== null) return false;
+        } else if (item.machine === null || item.machine.toLowerCase() !== machineLower) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map(({ item }) => item);
+
   return {
     readAt: new Date(now).toISOString(),
     counted: statusReport(snapshot, now).counted,
     status,
+    agent,
+    machine,
     count: sessions.length,
     sessions,
     note: DATA_NOTE,

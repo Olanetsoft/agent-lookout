@@ -84,10 +84,29 @@ export async function serveMcp(options: McpServerOptions): Promise<void> {
           .enum(STATUS_ORDER)
           .optional()
           .describe("List only the sessions with this status. Left out, every session is listed."),
+        agent: z
+          .string()
+          .optional()
+          .describe(
+            "List only sessions from this agent (by name such as 'Claude Code' or source ID such as 'claude-code', case-insensitive).",
+          ),
+        machine: z
+          .string()
+          .optional()
+          .describe(
+            "List only sessions on this machine (such as 'devbox'), or 'local' for this computer (case-insensitive).",
+          ),
       },
       annotations: READ_ONLY,
     },
-    ({ status }) => answer((snapshot, now) => listSessions(snapshot, now, status ?? null)),
+    ({ status, agent, machine }) =>
+      answer((snapshot, now) =>
+        listSessions(snapshot, now, {
+          status: status ?? null,
+          agent: agent ?? null,
+          machine: machine ?? null,
+        }),
+      ),
   );
   server.registerTool(
     "sessions_needing_you",

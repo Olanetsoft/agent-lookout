@@ -176,6 +176,8 @@ describe("the tools it offers", () => {
         type: "string",
         enum: ["needs-you", "working", "idle", "finished", "failed", "unknown"],
       }),
+      agent: expect.objectContaining({ type: "string" }),
+      machine: expect.objectContaining({ type: "string" }),
     });
   }, 20_000);
 });
@@ -213,6 +215,24 @@ describe("with Agent Lookout running", () => {
       "api-rate-limits",
       "billing-webhooks",
     ]);
+
+    const filtered = (
+      await call(client, "list_sessions", {
+        status: "working",
+        agent: "night shift",
+        machine: "local",
+      })
+    ).structuredContent as any;
+    expect(filtered).toMatchObject({
+      status: "working",
+      agent: "night shift",
+      machine: "local",
+      count: 2,
+    });
+
+    const otherMachine = (await call(client, "list_sessions", { machine: "devbox" }))
+      .structuredContent as any;
+    expect(otherMachine).toMatchObject({ machine: "devbox", count: 0, sessions: [] });
 
     const waits = (await call(client, "sessions_needing_you")).structuredContent as any;
     expect(waits.summary).toMatch(
