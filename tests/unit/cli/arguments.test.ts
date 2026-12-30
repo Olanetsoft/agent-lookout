@@ -56,36 +56,55 @@ describe("the status command", () => {
   test("prints lines for a person unless told otherwise, and names no address", () => {
     expect(parseArguments(["status"])).toEqual({
       kind: "status",
-      options: { output: "text", url: null },
+      options: { output: "text", url: null, agent: null, machine: null },
     });
   });
 
   test("--json and --count choose how it prints", () => {
     expect(parseArguments(["status", "--json"])).toEqual({
       kind: "status",
-      options: { output: "json", url: null },
+      options: { output: "json", url: null, agent: null, machine: null },
     });
     expect(parseArguments(["status", "--count"])).toEqual({
       kind: "status",
-      options: { output: "count", url: null },
+      options: { output: "count", url: null, agent: null, machine: null },
     });
   });
 
   test("--url takes the address after it, or after an equals sign, in any order", () => {
     expect(parseArguments(["status", "--url", "http://127.0.0.1:4778", "--count"])).toEqual({
       kind: "status",
-      options: { output: "count", url: "http://127.0.0.1:4778" },
+      options: { output: "count", url: "http://127.0.0.1:4778", agent: null, machine: null },
     });
     expect(parseArguments(["status", "--json", "--url=http://localhost:5180"])).toEqual({
       kind: "status",
-      options: { output: "json", url: "http://localhost:5180" },
+      options: { output: "json", url: "http://localhost:5180", agent: null, machine: null },
     });
   });
 
   test("a second --url takes the place of the first", () => {
     expect(
       parseArguments(["status", "--url", "http://127.0.0.1:1", "--url", "http://127.0.0.1:2"]),
-    ).toEqual({ kind: "status", options: { output: "text", url: "http://127.0.0.1:2" } });
+    ).toEqual({
+      kind: "status",
+      options: { output: "text", url: "http://127.0.0.1:2", agent: null, machine: null },
+    });
+  });
+
+  test("--agent and --machine filter sessions, with a space or equals sign", () => {
+    expect(parseArguments(["status", "--agent", "Claude Code", "--machine", "devbox"])).toEqual({
+      kind: "status",
+      options: { output: "text", url: null, agent: "Claude Code", machine: "devbox" },
+    });
+    expect(parseArguments(["status", "--count", "--agent=codex", "--machine=local"])).toEqual({
+      kind: "status",
+      options: { output: "count", url: null, agent: "codex", machine: "local" },
+    });
+    expect(parseArguments(["status", "--agent"])).toMatchObject({ kind: "error" });
+    expect(parseArguments(["status", "--agent="])).toMatchObject({ kind: "error" });
+    expect(parseArguments(["status", "--machine"])).toMatchObject({ kind: "error" });
+    expect(parseArguments(["status", "--machine="])).toMatchObject({ kind: "error" });
+    expect(parseArguments(["mcp", "--agent", "codex"])).toMatchObject({ kind: "error" });
   });
 });
 
@@ -131,7 +150,7 @@ describe("help", () => {
 
   test("names all three commands, and says how start and mcp end", () => {
     expect(HELP).toMatch(
-      /^Usage: agent-lookout \[start\] \[--port <number>\] \[--open\]\n {7}agent-lookout status \[--json \| --count\] \[--url <address>\]\n {7}agent-lookout mcp \[--url <address>\]\n/,
+      /^Usage: agent-lookout \[start\] \[--port <number>\] \[--open\]\n {7}agent-lookout status \[--json \| --count\] \[--agent <name>\] \[--machine <name>\] \[--url <address>\]\n {7}agent-lookout mcp \[--url <address>\]\n/,
     );
     expect(HELP).toContain("Its tools only read.");
     expect(HELP).toContain("start runs until Ctrl+C, then exits with 0.");

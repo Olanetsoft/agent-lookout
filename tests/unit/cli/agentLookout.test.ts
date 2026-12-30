@@ -65,6 +65,51 @@ describe("with no address named", () => {
     expect(both.asked).toEqual(["http://127.0.0.1:4777"]);
   });
 
+  test("status --agent and --machine filter counts and exit codes", async () => {
+    const mixed: ReportedSnapshot = {
+      sources: [
+        { id: "claude-code", label: "Claude Code", state: "ok" },
+        { id: "codex", label: "Codex", state: "ok" },
+        { id: "remote:devbox", label: "devbox", state: "ok" },
+      ],
+      sessions: [
+        makeSession({
+          id: "claude-code:1",
+          source: "claude-code",
+          name: "local-wait",
+          status: "needs-you",
+          waitingReason: "permission",
+          statusSince: NOW - 60_000,
+        }),
+        makeSession({
+          id: "remote:devbox:codex:1",
+          source: "codex",
+          machine: "devbox",
+          name: "remote-work",
+          status: "working",
+        }),
+      ],
+    };
+    const answers = { "http://127.0.0.1:4777": { kind: "answered" as const, snapshot: mixed } };
+
+    expect(await command(["status", "--count", "--agent", "codex"], answers)).toMatchObject({
+      code: 0,
+      stdout: "0\n",
+    });
+    expect(await command(["status", "--count", "--agent", "claude-code"], answers)).toMatchObject({
+      code: 1,
+      stdout: "1\n",
+    });
+    expect(await command(["status", "--count", "--machine", "devbox"], answers)).toMatchObject({
+      code: 0,
+      stdout: "0\n",
+    });
+    expect(await command(["status", "--count", "--machine", "local"], answers)).toMatchObject({
+      code: 1,
+      stdout: "1\n",
+    });
+  });
+
   test("when neither answers, says so in one line with how to start it, and exits with 2", async () => {
     expect(await command(["status", "--count"], {})).toEqual({
       code: 2,

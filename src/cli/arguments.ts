@@ -11,6 +11,10 @@ export interface StatusOptions {
   output: StatusOutput;
   /** The address given with `--url`, as typed, or null when none was. */
   url: string | null;
+  /** Filter by agent display name or source ID, or null for every agent. */
+  agent: string | null;
+  /** Filter by remote machine name, or "local" for this computer, or null for every machine. */
+  machine: string | null;
 }
 
 export interface McpOptions {
@@ -34,7 +38,7 @@ export type ParsedArguments =
   | { kind: "error"; message: string };
 
 export const HELP = `Usage: agent-lookout [start] [--port <number>] [--open]
-       agent-lookout status [--json | --count] [--url <address>]
+       agent-lookout status [--json | --count] [--agent <name>] [--machine <name>] [--url <address>]
        agent-lookout mcp [--url <address>]
 
 start, the command run when none is named, starts Agent Lookout: the
@@ -51,6 +55,8 @@ Options:
   --open           start: open the address in the default browser
   --json           status: print the counts and the waiting sessions as JSON
   --count          status: print only the number of sessions that need you
+  --agent <name>   status: count only sessions of this agent (name or ID)
+  --machine <id>   status: count only sessions on this machine, or local
   --url <address>  Where Agent Lookout runs, such as http://127.0.0.1:4777.
                    AGENT_LOOKOUT_URL does the same. Without either, it tries
                    http://127.0.0.1:4777 (agent-lookout or npm start), then
@@ -141,12 +147,38 @@ export function parseArguments(argv: readonly string[]): ParsedArguments {
   let json = false;
   let count = false;
   let url: string | null = null;
+  let agent: string | null = null;
+  let machine: string | null = null;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index] as string;
     if (arg === "--json" && command === "status") {
       json = true;
     } else if (arg === "--count" && command === "status") {
       count = true;
+    } else if (arg === "--agent" && command === "status") {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith("-")) {
+        return error("--agent needs an agent name or source ID, such as claude-code.");
+      }
+      agent = value;
+      index += 1;
+    } else if (arg.startsWith("--agent=") && command === "status") {
+      agent = arg.slice("--agent=".length);
+      if (agent === "") {
+        return error("--agent needs an agent name or source ID, such as claude-code.");
+      }
+    } else if (arg === "--machine" && command === "status") {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith("-")) {
+        return error("--machine needs a machine name, such as devbox or local.");
+      }
+      machine = value;
+      index += 1;
+    } else if (arg.startsWith("--machine=") && command === "status") {
+      machine = arg.slice("--machine=".length);
+      if (machine === "") {
+        return error("--machine needs a machine name, such as devbox or local.");
+      }
     } else if (arg === "--url") {
       const value = rest[index + 1];
       if (value === undefined || value.startsWith("-")) {
@@ -168,6 +200,6 @@ export function parseArguments(argv: readonly string[]): ParsedArguments {
   if (json && count) return error("Choose one of --json and --count.");
   return {
     kind: "status",
-    options: { output: json ? "json" : count ? "count" : "text", url },
+    options: { output: json ? "json" : count ? "count" : "text", url, agent, machine },
   };
 }
