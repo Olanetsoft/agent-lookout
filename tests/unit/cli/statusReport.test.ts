@@ -84,6 +84,46 @@ describe("the counts", () => {
     expect(countsLine(counted)).toBe("1 needs you · 2 working · 1 idle · 1 stale");
   });
 
+  test("filters counts and waiting sessions by agent and machine", () => {
+    const sources: Pick<SourceHealth, "id" | "label" | "state">[] = [
+      ...SOURCES,
+      { id: "remote:devbox", label: "devbox", state: "ok" },
+      { id: "remote:gpu", label: "gpu", state: "unavailable" },
+    ];
+    const snap = snapshot(
+      [
+        waiting("local-claude", { source: "claude-code" }),
+        makeSession({ id: "codex:1", source: "codex", status: "working" }),
+        waiting("remote-codex", {
+          id: "remote:devbox:codex:2",
+          source: "codex",
+          machine: "devbox",
+        }),
+      ],
+      sources,
+    );
+
+    const claudeOnly = statusReport(snap, NOW, { agent: "claude code" });
+    expect(claudeOnly).toMatchObject({ counted: true, needsYou: 1, working: 0 });
+    expect(claudeOnly.waiting.map((s) => s.name)).toEqual(["local-claude"]);
+
+    const codexById = statusReport(snap, NOW, { agent: "codex" });
+    expect(codexById).toMatchObject({ counted: true, needsYou: 1, working: 1 });
+    expect(codexById.waiting.map((s) => s.name)).toEqual(["remote-codex"]);
+
+    const localOnly = statusReport(snap, NOW, { machine: "local" });
+    expect(localOnly).toMatchObject({ counted: true, needsYou: 1, working: 1, machines: [] });
+    expect(countsLine(localOnly)).toBe("1 needs you · 1 working · 0 idle");
+
+    const devboxOnly = statusReport(snap, NOW, { machine: "DEVBOX" });
+    expect(devboxOnly).toMatchObject({ counted: true, needsYou: 1, working: 0 });
+    expect(devboxOnly.waiting.map((s) => s.name)).toEqual(["remote-codex"]);
+
+    const disconnectedRemote = statusReport(snap, NOW, { machine: "gpu" });
+    expect(disconnectedRemote.counted).toBe(false);
+    expect(disconnectedRemote.machines.map((m) => m.label)).toEqual(["gpu"]);
+  });
+
   test("count a session whose permission prompt was just answered as working, as the Overview does, and list no wait for it", () => {
     const counted = report([
       waiting("checkout-flow", { answered: true }),

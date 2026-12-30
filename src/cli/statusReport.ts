@@ -146,12 +146,57 @@ export function machineOf(session: Pick<ReportedSession, "machine">): string | n
   return isMachineName(session.machine) ? session.machine : null;
 }
 
-export function statusReport(snapshot: ReportedSnapshot, now: number): StatusReport {
+/** Optional filters for `agent-lookout status`. */
+export interface StatusFilter {
+  /** Agent display name (such as "Claude Code") or source ID (such as "claude-code"), case-insensitive. */
+  agent?: string | null;
+  /** Remote machine name (such as "devbox"), or "local" for this computer, case-insensitive. */
+  machine?: string | null;
+}
+
+export function statusReport(
+  snapshot: ReportedSnapshot,
+  now: number,
+  filter?: StatusFilter,
+): StatusReport {
+  const agentQuery = filter?.agent?.trim().toLowerCase() || null;
+  const machineQuery = filter?.machine?.trim().toLowerCase() || null;
+  const allMachines = machinesOf(snapshot.sources);
+  const machines =
+    machineQuery === null
+      ? allMachines
+      : machineQuery === "local"
+        ? []
+        : allMachines.filter((machine) => machine.label.toLowerCase() === machineQuery);
+  const relevantSources =
+    machineQuery === null
+      ? snapshot.sources
+      : machineQuery === "local"
+        ? snapshot.sources.filter((source) => !isRemoteSource(source.id))
+        : snapshot.sources.filter(
+            (source) =>
+              isRemoteSource(source.id) &&
+              source.id.slice(REMOTE_SOURCE_PREFIX.length).toLowerCase() === machineQuery,
+          );
+  const sessions = snapshot.sessions.filter((session) => {
+    if (agentQuery !== null) {
+      const label = (agentName(session, snapshot.sources) ?? session.source).toLowerCase();
+      if (label !== agentQuery && session.source.toLowerCase() !== agentQuery) return false;
+    }
+    if (machineQuery !== null) {
+      const machine = machineOf(session);
+      if (machineQuery === "local") {
+        if (machine !== null) return false;
+      } else if (machine === null || machine.toLowerCase() !== machineQuery) {
+        return false;
+      }
+    }
+    return true;
+  });
   const report: StatusReport = {
-    counted:
-      snapshot.sessions.length > 0 || snapshot.sources.some((source) => source.state === "ok"),
-    searching: snapshot.sources.some((source) => source.state === "searching"),
-    searchingHere: snapshot.sources.some(
+    counted: sessions.length > 0 || relevantSources.some((source) => source.state === "ok"),
+    searching: relevantSources.some((source) => source.state === "searching"),
+    searchingHere: relevantSources.some(
       (source) => source.state === "searching" && !isRemoteSource(source.id),
     ),
     needsYou: 0,
@@ -159,9 +204,9 @@ export function statusReport(snapshot: ReportedSnapshot, now: number): StatusRep
     idle: 0,
     stale: 0,
     waiting: [],
-    machines: machinesOf(snapshot.sources),
+    machines,
   };
-  for (const session of snapshot.sessions) {
+  for (const session of sessions) {
     switch (session.status) {
       case "needs-you": {
         if (!needsYou(session)) {

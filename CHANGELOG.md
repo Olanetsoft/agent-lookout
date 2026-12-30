@@ -6,6 +6,7 @@ Changes that a user of Agent Lookout would notice, newest first.
 
 ### Added
 
+- `agent-lookout status` now accepts `--agent <name>` and `--machine <name>` (or `local` for this computer) to filter counts, output, and exit codes.
 - Press `1`, `2`, or `3` anywhere outside a text field or dialog to switch between Overview, Sources, and Settings.
 - `agent-lookout mcp`'s `list_sessions` tool now accepts optional `agent` and `machine` filters (including `"local"` for this computer) alongside `status`.
 - Codex desktop app sessions show their titles from `state_5.sqlite` (`threads.name`) on macOS and Linux instead of falling back to their folder name. (#144)

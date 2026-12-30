@@ -115,7 +115,10 @@ export async function runCommand(options: CommandOptions): Promise<number> {
     return EXIT.notKnown;
   }
 
-  const report = statusReport(found.snapshot, now());
+  const report = statusReport(found.snapshot, now(), {
+    agent: parsed.options.agent,
+    machine: parsed.options.machine,
+  });
   const output = parsed.options.output;
   stdout.write(
     output === "json"

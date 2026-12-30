@@ -1298,7 +1298,7 @@ Each time, npx asks npm's registry whether a newer version is out. A tmux status
 
 In a clone, run it through npm in the `agent-lookout` folder, as `npm run --silent status`. `npm link`, run once in that folder, puts `agent-lookout` on your `PATH` pointing at the clone, so it keeps up when you pull new code.
 
-It prints the counts, then a line for each session that needs you: its name, the reason in the words the Needs you panel uses, and how long it has waited, longest first.
+It prints the counts, then a line for each session that needs you: its name, the reason in the words the Needs you panel uses, and how long it has waited, longest first. Pass `--agent <name>` (display name or source ID) or `--machine <name>` (or `local` for this computer) to narrow the counts and exit code to a single agent or machine.
 
 ```text
 2 need you · 3 working · 2 idle
